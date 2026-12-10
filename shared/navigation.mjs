@@ -14,6 +14,7 @@ export const COLLECTION_LINKS = Object.freeze([
   { to:'/cards', label:'Cards & wishlist', description:'Browse cards, ownership and your wishlist.', icon:'cards' },
   { to:'/top-pulls', label:'Top pulls', description:'Explore the most valuable pulls in a Pokémon set.', icon:'star' },
   { to:'/wishlist-alerts', label:'Wishlist alerts', description:'Price targets and matching member listings.', icon:'bell' },
+  { to:'/slabs', label:'Your slabs', description:'Scan labels and track your graded cards and certificates.', icon:'shield' },
   { to:'/scan', label:'Scan a card', description:'Find a Pokémon card from a photo and review your addition.', icon:'search' },
   { to:'/binders', label:'Your binders', description:'Tracking, layouts and collection binders.', icon:'binder' },
   { to:'/games', label:'Card games', description:'Choose the games you collect.', icon:'grid' },
@@ -72,7 +73,7 @@ export function navigationMatches(path,root) {
 /** @param {string} path @returns {string} */
 export function activeNavigation(path) {
   if(navigationMatches(path,'/app'))return 'home';
-  if(['/cards','/top-pulls','/scan','/binders','/games','/explore','/wishlist-alerts'].some(root=>navigationMatches(path,root)))return 'collection';
+  if(['/cards','/top-pulls','/scan','/slabs','/binders','/games','/explore','/wishlist-alerts'].some(root=>navigationMatches(path,root)))return 'collection';
   if(navigationMatches(path,'/marketplace'))return 'market';
   if(navigationMatches(path,'/arena')||navigationMatches(path,'/battle'))return 'arena';
   return 'more';

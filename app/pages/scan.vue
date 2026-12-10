@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { automaticScanPocket, scanBinderPockets } from '../../shared/scan-binders.mjs'
 import { prepareCardScanPhoto } from '../utils/scan-photo'
+import { createLocalCardRecognizer } from '../utils/local-card-recognition'
+import { recogniseScanPhoto } from '../../shared/scan-recognition-flow.mjs'
+import { mergeScanReceipt } from '../../shared/scan-batch.mjs'
 const api = useApi(), route = useRoute(), router = useRouter(), auth = useAuth()
 const batch = reactive(useScanBatch()), batchMode = ref(route.query.mode === 'batch')
 const availability = ref<any>(null), scan = ref<any>(null), card = ref<any>(null), binders = ref<any[]>([]), binder = ref<any>(null)
@@ -9,6 +12,15 @@ const printingId = ref(''), condition = ref('UNKNOWN'), quantity = ref(1), binde
 const placementMode = ref('auto'), bindersLoading = ref(true)
 const query = ref(''), language = ref(''), searchResults = ref<any[]>([]), searched = ref(false), searching = ref(false), cardLoading = ref(false), binderLoading = ref(false)
 const confirmationBody = ref<any>(null), fileInput = ref<HTMLInputElement>()
+const recognitionLanguage = ref<'en' | 'ja'>('en'), recognitionStage = ref('')
+const canScan = computed(() => !!(availability.value?.local_available || availability.value?.available))
+let recognizer: ReturnType<typeof createLocalCardRecognizer> | undefined
+function localRecognizer() { return recognizer ||= createLocalCardRecognizer() }
+async function recognisePhoto(id: string, image: string, access: any, stage: (value: string) => void) {
+  return recogniseScanPhoto({ id, image, access, api, binderId: binderId.value, language: recognitionLanguage.value,
+    recogniseLocal: (data: string, options: any) => localRecognizer().recognize(data, options), onStage: stage, alive: () => alive })
+}
+watch(recognitionLanguage, value => { if (availability.value?.local_available) void localRecognizer().warmup(value) })
 const cardPrices = ref<any>(null), pricesLoading = ref(false), priceError = ref('')
 let priceSequence = 0
 const selectedPrice = computed(() => {
@@ -26,7 +38,7 @@ watch(() => card.value?.id, async id => {
   finally { if (alive && seq === priceSequence) pricesLoading.value = false }
 })
 let alive = true, poll: ReturnType<typeof setTimeout> | undefined, cardSequence = 0, binderSequence = 0, scanSequence = 0, searchSequence = 0
-const immutable = computed(() => busy.value || batch.locked || !!confirmationBody.value)
+const immutable = computed(() => busy.value || batch.restoring || !!confirmationBody.value)
 function scannerQuery(id = scan.value?.id) { return { ...(batchMode.value ? { mode: 'batch' } : {}), ...(binderId.value ? { binder: binderId.value } : {}), ...(id ? { scan: id } : {}) } }
 function syncScannerUrl(id = scan.value?.id) { return router.replace({ path: '/scan', query: scannerQuery(id) }) }
 const printing = computed(() => card.value?.printings.find((p: any) => p.id === printingId.value))
@@ -70,14 +82,15 @@ async function loadBinder() {
   finally { if (alive && seq === binderSequence) binderLoading.value = false }
 }
 function applyScan(data: any) {
+  data = mergeScanReceipt(scan.value, data)
   scan.value = data
   batch.syncReceipt(data)
-  if (data.status === 'processing') schedulePoll()
+  if (['queued', 'processing'].includes(data.status)) schedulePoll()
   else { clearTimeout(poll); confirmationBody.value = null; loadAvailability().catch(() => {}) }
 }
 function schedulePoll() {
   clearTimeout(poll)
-  poll = setTimeout(() => { if (alive && scan.value?.status === 'processing') checkScan() }, 2500)
+  poll = setTimeout(() => { if (alive && ['queued', 'processing'].includes(scan.value?.status)) checkScan() }, 1000)
 }
 async function checkScan() {
   const id = scan.value?.id || requestId.value
@@ -109,11 +122,11 @@ async function choosePhoto(event: Event) {
   finally { if (alive) preparing.value = false }
 }
 async function analyse() {
-  if (busy.value || !photo.value || !availability.value?.available) return
+  if (busy.value || !photo.value || !canScan.value) return
   busy.value = true; error.value = ''; message.value = ''
   const id = requestId.value
   try {
-    const data = await api('/api/scans', { method: 'POST', body: { request_id: id, image: photo.value } })
+    const data = await recognisePhoto(id, photo.value, availability.value, value => { if (alive) recognitionStage.value = value })
     if (alive) { applyScan(data); await syncScannerUrl(id) }
   } catch (e) {
     if (alive) {
@@ -125,7 +138,7 @@ async function analyse() {
         if (alive) { error.value = ''; applyScan(data); await syncScannerUrl(id) }
       } catch { /* Original error stays visible. */ }
     }
-  } finally { if (alive) { busy.value = false; loadAvailability().catch(() => {}) } }
+  } finally { if (alive) { busy.value = false; recognitionStage.value = ''; loadAvailability().catch(() => {}) } }
 }
 async function chooseCard(id: string) {
   if (immutable.value) return
@@ -145,7 +158,7 @@ async function search() {
   finally { if (alive && seq === searchSequence) searching.value = false }
 }
 async function confirm() {
-  if (busy.value || batch.locked || !scan.value || !printing.value || cardLoading.value || binderLoading.value) return
+  if (busy.value || !scan.value || !printing.value || cardLoading.value || binderLoading.value) return
   if (binderId.value && (!binder.value || !selectedPocket.value)) return
   busy.value = true; error.value = ''
   if (!confirmationBody.value) confirmationBody.value = { printing_id: printingId.value, condition: condition.value, quantity: Number(quantity.value), entry_revision: entry.value?.revision || 0,
@@ -174,14 +187,14 @@ async function confirm() {
   } finally { if (alive) busy.value = false }
 }
 async function undo() {
-  if (busy.value || batch.locked || scan.value?.status !== 'added') return
+  if (busy.value || scan.value?.status !== 'added') return
   busy.value = true; error.value = ''
   try { const data = await api('/api/scans/' + scan.value.id + '/undo', { method: 'POST', body: { confirm: true } }); if (alive) { applyScan(data); message.value = 'The scanned addition was undone.' } }
   catch (e) { if (alive) error.value = errorMessage(e) }
   finally { if (alive) busy.value = false }
 }
 async function nextPhoto() {
-  if (busy.value || batch.locked) return
+  if (busy.value) return
   scanSequence++; cardSequence++; searchSequence++; cardLoading.value = false; searching.value = false
   clearTimeout(poll); scan.value = null; card.value = null; photo.value = ''; confirmationBody.value = null
   requestId.value = ''; error.value = ''; message.value = ''; searched.value = false; searchResults.value = []
@@ -190,16 +203,38 @@ async function nextPhoto() {
   await syncScannerUrl('')
   if (binderId.value) await loadBinder()
 }
+async function anotherCopy() {
+  const addition = scan.value?.addition
+  if (immutable.value || !addition || !availability.value?.local_available) return
+  busy.value = true; error.value = ''; message.value = ''
+  try {
+    const selected = await api('/api/cards/' + encodeURIComponent(addition.card_id))
+    const id = crypto.randomUUID()
+    const data = await api('/api/scans/local', { method: 'POST', body: { request_id: id, observation: {
+      card_count: 1, readable: true, card_name: selected.name, collector_number: selected.local_id,
+      printed_total: selected.printed_total ? String(selected.printed_total) : null,
+      set_code: selected.printed_codes?.[0] || null, set_name: selected.set_name, language: selected.language
+    } } })
+    if (!alive) return
+    if (data.matched === false) throw new Error('This card is no longer available in the catalogue.')
+    requestId.value = id; photo.value = ''; applyScan(data); await syncScannerUrl(id)
+    selected.printings = selected.printings.filter((p: any) => p.catalogue_available !== false)
+    card.value = selected; printingId.value = selected.printings.some((p: any) => p.id === addition.printing_id) ? addition.printing_id : ''
+    condition.value = addition.condition; quantity.value = 1; placementMode.value = 'auto'
+    if (binderId.value) await loadBinder()
+  } catch (e) { if (alive) error.value = errorMessage(e) }
+  finally { if (alive) busy.value = false }
+}
 async function setBatchMode(value: boolean) {
-  if (immutable.value || preparing.value || scan.value?.status === 'processing') return
+  if (immutable.value || batch.locked || preparing.value || ['queued', 'processing'].includes(scan.value?.status)) return
   batchMode.value = value
   await nextPhoto()
   if (value) await batch.restore()
 }
 async function startBatch() {
-  if (immutable.value || preparing.value || scan.value?.status === 'processing') return
+  if (immutable.value || batch.locked || preparing.value || ['queued', 'processing'].includes(scan.value?.status)) return
   await nextPhoto()
-  await batch.start(loadAvailability)
+  await batch.start(loadAvailability, (item: any, access: any) => recognisePhoto(item.id, item.image, access, value => { if (alive) item.stage = value }))
   if (alive) loadAvailability().catch(() => {})
 }
 async function nextBatchReview() {
@@ -207,7 +242,7 @@ async function nextBatchReview() {
   if (next) await resume(next.id)
   else await nextPhoto()
 }
-async function clearBatch() { if (!immutable.value) { await nextPhoto(); batch.clear() } }
+async function clearBatch() { if (!immutable.value && !batch.locked) { await nextPhoto(); batch.clear() } }
 async function skipBatchPhoto(item: any) { if (!immutable.value) { if (!item.skipped && item.id === scan.value?.id) await nextPhoto(); batch.skip(item) } }
 async function refreshScanAccess() { if (!immutable.value) { try { await loadAvailability() } catch (e) { error.value = errorMessage(e) } } }
 const unsentPhotos = computed(() => batch.items.some(i => i.image && !i.receipt && !i.skipped))
@@ -222,20 +257,22 @@ onMounted(async () => {
     if (binderId.value) await loadBinder()
     if (batchMode.value) await batch.restore()
     if (typeof route.query.scan === 'string') await resume(route.query.scan)
+    if (availability.value?.local_available) void localRecognizer().warmup(recognitionLanguage.value)
   } catch (e) { if (alive) error.value = errorMessage(e) }
   finally { if (alive) bindersLoading.value = false }
 })
-onBeforeUnmount(() => { alive = false; scanSequence++; cardSequence++; binderSequence++; clearTimeout(poll); photo.value = ''; window.removeEventListener('beforeunload', leaving) })
+onBeforeUnmount(() => { alive = false; scanSequence++; cardSequence++; binderSequence++; clearTimeout(poll); photo.value = ''; void recognizer?.dispose(); window.removeEventListener('beforeunload', leaving) })
 </script>
 <template>
   <div class="scanner">
-    <header class="page-heading"><div><span class="eyebrow">YOUR COLLECTION · PHOTO SCANNING</span><h1>{{ batchMode ? 'Scan a batch' : 'Scan a card' }}</h1><p>{{ batchMode ? 'A stack of cards. One queue. Your final say on every addition.' : 'A photo, a match, another card on your shelf.' }}</p></div><div class="button-row"><button v-if="batchMode || !photo && !scan" class="button secondary" :disabled="immutable || preparing || scan?.status === 'processing'" @click="setBatchMode(!batchMode)">{{ batchMode ? 'Single card scanning' : 'Scan a batch' }}</button><NuxtLink to="/cards" class="button secondary">Back to cards</NuxtLink></div></header>
-    <ol v-if="!batchMode" class="scan-steps" aria-label="Scanning steps"><li :class="{ active: !scan }">1 <span>Take a photo</span></li><li :class="{ active: scan?.status === 'processing' || scan?.status === 'ready' && !card }">2 <span>Find your card</span></li><li :class="{ active: card || scan?.status === 'added' || scan?.status === 'undone' }">3 <span>Confirm & add</span></li></ol>
-    <p v-if="error" class="alert error" role="alert">{{ error }}</p><p v-if="message" class="alert success" role="status">{{ message }}</p>
+    <header class="page-heading"><div><span class="eyebrow">YOUR COLLECTION · PHOTO SCANNING</span><h1>{{ batchMode ? 'Scan a batch' : 'Scan a card' }}</h1><p>{{ batchMode ? 'A stack of cards. One queue. Your final say on every addition.' : 'A photo, a match, another card on your shelf.' }}</p></div><div class="button-row"><button v-if="batchMode || !photo && !scan" class="button secondary" :disabled="immutable || batch.locked || preparing || ['queued', 'processing'].includes(scan?.status)" @click="setBatchMode(!batchMode)">{{ batchMode ? 'Single card scanning' : 'Scan a batch' }}</button><NuxtLink to="/slabs" class="button secondary">Scan a slab</NuxtLink><NuxtLink to="/cards" class="button secondary">Back to cards</NuxtLink></div></header>
+    <ol v-if="!batchMode" class="scan-steps" aria-label="Scanning steps"><li :class="{ active: !scan }">1 <span>Take a photo</span></li><li :class="{ active: ['queued', 'processing'].includes(scan?.status) || scan?.status === 'ready' && !card }">2 <span>Find your card</span></li><li :class="{ active: card || scan?.status === 'added' || scan?.status === 'undone' }">3 <span>Confirm & add</span></li></ol>
+    <p v-if="error" class="alert error" role="alert">{{ error }} <NuxtLink v-if="!scan" to="/cards">Search the catalogue manually</NuxtLink></p><p v-if="message" class="alert success" role="status">{{ message }}</p>
     <p v-if="availability?.message" class="alert info">{{ availability.message }} <NuxtLink v-if="auth.state.value.user?.role === 'admin'" to="/admin/scanning">Manage scanning</NuxtLink></p>
-    <p v-if="availability?.enabled && availability.eligible" class="small muted">{{ availability.unlimited ? "Unlimited scans" : availability.remaining + " of " + availability.monthly_limit + " scans left this month" }}. English and Japanese Pokémon cards.</p>
-    <ScanBatchQueue v-if="batchMode" :state="batch" :can-analyse="!!availability?.available || batch.items.some(i => i.submitted && !i.receipt)" :selected-id="scan?.id || ''" :disabled="busy || bindersLoading || !!confirmationBody || scan?.status === 'processing'" @files="batch.addFiles" @start="startBatch" @pause="batch.pauseRequested = true" @review="resume" @skip="skipBatchPhoto" @clear="clearBatch" @refresh="refreshScanAccess" />
-    <section v-if="!card && (!scan || ['ready', 'processing'].includes(scan.status))" class="panel scan-destination">
+    <p v-if="availability?.enabled && availability.eligible" class="small muted">{{ availability.unlimited ? "Unlimited AI scans" : availability.remaining + " of " + availability.monthly_limit + " AI scans left this month" }}. Local matches do not use this allowance.</p>
+    <p v-if="batchMode && availability?.local_available" class="small muted"><label>Card language <select v-model="recognitionLanguage" :disabled="batch.running"><option value="en">English</option><option value="ja">Japanese</option></select></label></p>
+    <ScanBatchQueue v-if="batchMode" :state="batch" :can-analyse="canScan || batch.items.some(i => i.submitted && !i.receipt)" :selected-id="scan?.id || ''" :disabled="busy || bindersLoading || !!confirmationBody" @files="batch.addFiles" @start="startBatch" @pause="batch.pauseRequested = true" @review="resume" @skip="skipBatchPhoto" @clear="clearBatch" @refresh="refreshScanAccess" />
+    <section v-if="!card && (!scan || ['ready', 'queued', 'processing'].includes(scan.status))" class="panel scan-destination">
       <label>Add scanned cards to<select v-model="binderId" :disabled="immutable || bindersLoading"><option value="">Collection only</option><option v-if="binderId && !availableBinders.some(b => b.id === binderId)" :value="binderId" disabled>Selected binder unavailable</option><option v-for="b in availableBinders" :key="b.id" :value="b.id">{{ b.title }} · {{ b.binder_type === 'tracking' ? 'Tracking' : 'Collection' }}</option></select></label>
       <p class="data-note">Choose a binder once for this scanning session. After you select the printing, automatic placement finds its existing pocket or the first empty pocket. You can review or change the pocket before confirming.</p>
       <p v-if="!bindersLoading && !availableBinders.length" class="data-note">No available Pokémon binders. <NuxtLink to="/binders">View or create your binders</NuxtLink>.</p>
@@ -243,19 +280,21 @@ onBeforeUnmount(() => { alive = false; scanSequence++; cardSequence++; binderSeq
     <section v-if="!scan && !batchMode" class="panel scan-capture">
       <div class="scan-photo" :class="{ 'has-photo': photo }"><img v-if="photo" :src="photo" alt="Your card photo to analyse" /><div v-else class="scan-photo-guide"><AppIcon name="cards" :size="52" /><strong>One upright card. All four corners.</strong><p>Use even light and avoid reflections.<br />Keep the bottom-left set code and card number sharp.</p></div></div>
       <div class="scan-capture-controls"><h2>Start with the front</h2><p class="muted">Take a photo on your phone or choose an existing image.</p>
-        <label class="scan-file-label">{{ photo ? 'Retake or choose another photo' : 'Take or choose a photo' }}<input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="busy || preparing || !availability?.available" @change="choosePhoto" /></label>
+        <label class="scan-file-label">{{ photo ? 'Retake or choose another photo' : 'Take or choose a photo' }}<input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="busy || preparing || !canScan" @change="choosePhoto" /></label>
+        <label>Card language<select v-model="recognitionLanguage" :disabled="busy"><option value="en">English</option><option value="ja">Japanese</option></select></label>
         <p v-if="preparing" role="status">Preparing your photo…</p>
-        <button class="button primary" :disabled="!photo || busy || preparing || !availability?.available" @click="analyse">{{ busy ? 'Analysing your card…' : 'Find this card' }}</button>
-        <p class="data-note">CardShelf does not save the photo. OpenAI processes it externally under its API data policies. Review the match before anything is added.</p>
+        <button class="button primary" :disabled="!photo || busy || preparing || !canScan" @click="analyse">{{ busy ? ({ local: 'Reading on your device…', matching: 'Checking the catalogue…', cloud: 'Cloud recognition…' } as Record<string, string>)[recognitionStage] || 'Analysing your card…' : 'Find this card' }}</button>
+        <p class="data-note">CardShelf reads the printed details on your device first. If needed and available, OpenAI recognises the photo. Review the match before anything is added.</p>
       </div>
     </section>
-    <section v-else-if="scan?.status === 'processing'" class="panel scan-state" aria-live="polite"><h2>Finding your card…</h2><p>Reading the printed details and checking your catalogue.</p><button class="button secondary" @click="checkScan">Check status</button><p class="data-note">You can return to this scan from Recent scans.</p></section>
+    <section v-else-if="['queued', 'processing'].includes(scan?.status)" class="panel scan-state" aria-live="polite"><h2>{{ scan.status === 'queued' ? 'Your photo is queued…' : 'Finding your card…' }}</h2><p>Reading the printed details and checking your catalogue.</p><button class="button secondary" @click="checkScan">Check status</button><p class="data-note">You can return to this scan from Recent scans.</p></section>
     <section v-else-if="scan?.status === 'failed'" class="panel scan-state"><h2>Let’s try another photo</h2><p>{{ scan.error }}</p><div class="button-row"><button class="button primary" @click="nextPhoto">{{ batchMode ? 'Back to queue' : 'Retake photo' }}</button><NuxtLink to="/cards" class="button secondary">Search cards manually</NuxtLink></div></section>
     <template v-else-if="scan?.status === 'ready'">
       <section class="panel scan-matches">
         <div class="section-heading"><div><h2>Choose the matching card</h2><p class="muted">Check the artwork, number, set and language against your card.</p></div><button class="text-button" :disabled="immutable" @click="nextPhoto">{{ batchMode ? 'Back to queue' : 'Retake photo' }}</button></div>
         <p v-if="scan.observations?.card_count !== 1 || !scan.observations?.readable" class="alert info">The photo could not be read as one clear Pokémon card. Retake it or search below.</p>
         <p v-else-if="!scan.candidates.length" class="alert info">No matching imported card was found. Search below, or ask an administrator to import the card’s set.</p>
+        <p v-if="scan.provider === 'local'" class="small muted" data-testid="scan-local-match">Matched from text read on your device · no AI scan used.</p>
         <details v-if="photo" class="scan-original"><summary>Compare with your photo</summary><img :src="photo" alt="Your original card photo" /></details>
         <p v-if="scan.observations?.readable && (scan.observations.collector_number || scan.observations.set_code)" class="scan-observed-id" data-testid="scan-observed-id">Read from your photo: <strong>{{ scan.observations.set_code || '' }} {{ scan.observations.collector_number || '' }}<template v-if="scan.observations.printed_total && !scan.observations.collector_number?.includes('/')"> / {{ scan.observations.printed_total }}</template></strong></p>
         <div class="scan-candidates"><button v-for="c in scan.candidates" :key="c.id" class="scan-candidate" :class="{ selected: card?.id === c.id }" :disabled="immutable || cardLoading" @click="chooseCard(c.id)"><CardArtwork :card="c" effects-mode="off" :badges="false" /><strong>{{ c.name }}</strong><span class="scan-set-name">Set / collection: {{ c.set_name }}</span><small><template v-if="c.printed_codes?.length">{{ c.printed_codes.join(' / ') }} · </template>{{ cardNumber(c) }} · {{ c.language.toUpperCase() }}</small><ScanCardPrice :price="c.price_from" from /><small class="scan-match-evidence">{{ c.match_evidence.join(' + ') }}<br />{{ c.match_strength }}<template v-if="c.match_conflicts?.length"><br />{{ c.match_conflicts.join(' · ') }}</template></small></button></div>
@@ -280,13 +319,13 @@ onBeforeUnmount(() => { alive = false; scanSequence++; cardSequence++; binderSeq
             <p v-if="binder" class="data-note">{{ binder.binder_type === 'tracking' ? 'Confirmation adds the copies to your collection and marks this checklist pocket collected. Future checklist marks remain independent of your inventory.' : 'The binder shows this printing and its ownership status. Choose another empty pocket if you want an additional placement.' }} Each scan adds the chosen quantity once. A scan cannot replace a different printing.</p>
           </fieldset>
           <p class="data-note">Confirm the exact printing yourself. Photo recognition does not assess condition or authenticity.</p>
-          <button class="button primary" :disabled="busy || batch.locked || !printing || cardLoading || binderLoading || (!!binderId && (!binder || !selectedPocket))">{{ busy ? 'Saving…' : confirmationBody ? 'Retry this same addition' : 'Confirm & add to collection' }}</button>
+          <button class="button primary" :disabled="busy || !printing || cardLoading || binderLoading || (!!binderId && (!binder || !selectedPocket))">{{ busy ? 'Saving…' : confirmationBody ? 'Retry this same addition' : 'Confirm & add to collection' }}</button>
           <button v-if="confirmationBody && !busy" type="button" class="text-button" @click="checkScan">Check whether it saved</button>
         </form>
       </section>
     </template>
-    <section v-else-if="['added', 'undone'].includes(scan?.status)" class="panel scan-state" aria-live="polite"><span class="scan-success-icon"><AppIcon :name="scan.status === 'added' ? 'check' : 'refresh'" :size="32" /></span><h2>{{ scan.status === 'added' ? 'Another card on your shelf.' : 'Addition undone.' }}</h2><p>{{ scan.addition.quantity }} × {{ scan.addition.name }} · {{ scan.addition.printing_label }}</p><p v-if="scan.status === 'added' && scan.addition.binder" class="muted" data-testid="scan-binder-receipt">{{ scan.addition.binder.title }}<template v-if="scan.addition.binder.page"> · Page {{ scan.addition.binder.page }}, pocket {{ scan.addition.binder.pocket }}</template><template v-if="scan.addition.binder.binder_type === 'tracking'"> · Marked collected</template>.</p><div class="button-row"><button v-if="batchMode" class="button primary" :disabled="immutable" @click="nextBatchReview">Next card to review</button><button v-else class="button primary" :disabled="busy" @click="nextPhoto">Scan another card</button><NuxtLink v-if="scan.addition.binder" :to="'/binders/' + scan.addition.binder.id" class="button secondary">Open binder</NuxtLink><button v-if="scan.status === 'added'" class="text-button" :disabled="immutable" @click="undo">Undo this addition</button></div><p v-if="scan.status === 'added'" class="data-note">Undo restores this addition while its ownership entry and any pocket or checklist mark changed by this scan remain unchanged.</p></section>
-    <section v-if="availability?.recent?.length" class="scan-recent"><h2>Recent scans</h2><div class="scan-recent-list"><button v-for="s in availability.recent" :key="s.id" :disabled="immutable" @click="resume(s.id)"><span><strong>{{ s.addition?.name || 'Card photo' }}</strong><small>{{ new Date(s.created_at).toLocaleString() }}</small></span><span class="badge">{{ ({ processing: 'Analysing', ready: 'Review match', failed: 'Try again', added: 'Added', undone: 'Undone' } as Record<string, string>)[s.status] }}</span></button></div></section>
+    <section v-else-if="['added', 'undone'].includes(scan?.status)" class="panel scan-state" aria-live="polite"><span class="scan-success-icon"><AppIcon :name="scan.status === 'added' ? 'check' : 'refresh'" :size="32" /></span><h2>{{ scan.status === 'added' ? 'Another card on your shelf.' : 'Addition undone.' }}</h2><p>{{ scan.addition.quantity }} × {{ scan.addition.name }} · {{ scan.addition.printing_label }}</p><p v-if="scan.status === 'added' && scan.addition.binder" class="muted" data-testid="scan-binder-receipt">{{ scan.addition.binder.title }}<template v-if="scan.addition.binder.page"> · Page {{ scan.addition.binder.page }}, pocket {{ scan.addition.binder.pocket }}</template><template v-if="scan.addition.binder.binder_type === 'tracking'"> · Marked collected</template>.</p><div class="button-row"><button v-if="batchMode" class="button primary" :disabled="immutable" @click="nextBatchReview">Next card to review</button><button v-else class="button primary" :disabled="busy" @click="nextPhoto">Scan another card</button><button v-if="scan.status === 'added' && availability?.local_available" class="button secondary" :disabled="immutable" @click="anotherCopy">Add another copy</button><NuxtLink v-if="scan.addition.binder" :to="'/binders/' + scan.addition.binder.id" class="button secondary">Open binder</NuxtLink><button v-if="scan.status === 'added'" class="text-button" :disabled="immutable" @click="undo">Undo this addition</button></div><p v-if="scan.status === 'added'" class="data-note">Undo restores this addition while its ownership entry and any pocket or checklist mark changed by this scan remain unchanged.</p></section>
+    <section v-if="availability?.recent?.length" class="scan-recent"><h2>Recent scans</h2><div class="scan-recent-list"><button v-for="s in availability.recent" :key="s.id" :disabled="immutable" @click="resume(s.id)"><span><strong>{{ s.addition?.name || 'Card photo' }}</strong><small>{{ new Date(s.created_at).toLocaleString() }}</small></span><span class="badge">{{ ({ queued: 'Queued', processing: 'Analysing', ready: 'Review match', failed: 'Try again', added: 'Added', undone: 'Undone' } as Record<string, string>)[s.status] }}</span></button></div></section>
   </div>
 </template>
 <style scoped>

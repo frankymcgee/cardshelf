@@ -101,9 +101,9 @@ await test('card scanning receipts, spending limits and collection/binder writes
         assert.deepEqual(captured,custom);assert.equal(Number((await row(u.request_id)).accounted_micros),reservation);
         // Restore the defaults while the previous model is still working.
         const reset=await changeSettings({...SCAN_DEFAULTS,input_usd_per_million:.4,output_usd_per_million:1.6});assert.equal(reset.status,200);
-        await sql`UPDATE card_scans SET created_at=now()-interval '150 seconds' WHERE id=${u.request_id}`;
+        await sql`UPDATE card_scans SET created_at=now()-interval '150 seconds',started_at=now()-interval '150 seconds' WHERE id=${u.request_id}`;
         assert.equal((await getCardScan(owner.id,u.request_id)).status,'processing','Receipt uses its own longer timeout');
-        await expectError(()=>analyse(upload(),other),429);
+        assert.equal((await analyse(upload(),other)).status,'ready','A different user can use the second processing slot');
       }finally{release();await pending;}
       const stored=await row(u.request_id);assert.equal(stored.status,'ready');assert.equal(stored.model,custom.model);
       assert.equal(stored.settings_revision,partial.data.revision);assert.equal(stored.reasoning_effort,'high');assert.equal(stored.reasoning_mode,'pro');
@@ -164,11 +164,11 @@ await test('card scanning receipts, spending limits and collection/binder writes
         assert.equal((await sql`SELECT quantity FROM collection_entries WHERE user_id=${member.id} AND printing_id=${printing} AND condition='NM'`)[0].quantity,3);
       }finally{await sql`UPDATE card_scan_settings SET complimentary_monthly_limit=100`}
     });
-    await t.test('only one analysis can occupy the CPU/network slot and spending is reserved before dispatch',async()=>{
+    await t.test('a second user can analyse concurrently and spending is reserved before dispatch',async()=>{
       let release,started;const gate=new Promise(r=>release=r),entered=new Promise(r=>started=r);
       const u=upload(),pending=analyse(u,owner,async()=>{started();await gate;calls++;return result;});
       await entered;
-      try{assert.equal((await analyse(u)).status,'processing');await expectError(()=>analyse(upload(),other),429);assert.equal(Number((await row(u.request_id)).accounted_micros),7783);}
+      try{assert.equal((await analyse(u)).status,'processing');assert.equal((await analyse(upload(),other)).status,'ready');assert.equal(Number((await row(u.request_id)).accounted_micros),7783);}
       finally{release();await pending;}
     });
     await t.test('the monthly budget and personal quota prevent dispatch but preserve receipt retries',async()=>{
@@ -213,7 +213,7 @@ await test('card scanning receipts, spending limits and collection/binder writes
       await analyse(u);assert.equal((await row(u.request_id)).status,'failed');
       const invalid=upload(),bad=await analyseCardScan(owner.id,invalid,{recognise:async()=>{assert.fail('Invalid bytes must never reach provider');}});
       assert.equal(bad.status,'failed');assert.equal(Number((await row(bad.id)).accounted_micros),0);assert.equal((await row(bad.id)).settled,true);
-      await sql`UPDATE card_scans SET status='processing',created_at=now()-interval '3 minutes' WHERE id=${u.request_id}`;
+      await sql`UPDATE card_scans SET status='processing',created_at=now()-interval '3 minutes',started_at=now()-interval '3 minutes' WHERE id=${u.request_id}`;
       assert.equal((await getCardScan(owner.id,u.request_id)).status,'failed');assert.equal((await row(u.request_id)).error_code,'interrupted');
     });
     await t.test('late usage violations do not disable a newer administrator configuration',async()=>{

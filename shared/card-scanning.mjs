@@ -14,6 +14,8 @@ export const SCAN_ERRORS = Object.freeze({
   provider_busy: 'The recognition service is busy. Try a new scan later.',
   provider_unavailable: 'Recognition could not finish. Check this scan before trying again.',
   provider_response: 'The recognition service did not return a usable result. Retake the photo or search manually.',
+  queue_expired: 'This photo did not start before the queue expired. No AI usage was charged. Select the photo again or search manually.',
+  queue_cancelled: 'This queued photo was cancelled before recognition started. No AI usage was charged.',
   interrupted: 'This scan was interrupted. Its usage allowance is retained because the provider outcome is unknown.',
   internal: 'The scan could not finish. Search manually or ask an administrator for help.'
 });

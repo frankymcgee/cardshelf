@@ -44,7 +44,10 @@ prices or mixed-grader values. PSA ranking is unavailable until real data exists
 
 The comparison is separate from ownership and portfolio valuation. Looking at a
 PSA column does not turn an owned raw card into a slab or change its value history.
-Slab ownership, certificate scanning and grading-cost scenarios are later work.
+Individual PSA holdings and local label/certificate scanning are available in
+**Collection → My slabs** (`/slabs`); see [Slab ownership](SLAB_OWNERSHIP.md).
+They remain separate from raw quantities and raw value history. Graded price
+sourcing, slab valuation and grading-cost scenarios are later work.
 
 ## Data and access
 

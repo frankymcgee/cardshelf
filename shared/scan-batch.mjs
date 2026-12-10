@@ -1,9 +1,15 @@
 // The queue reuses single-photo receipts. It never confirms inventory or changes
-// provider settings, quota admission, or the server's one-at-a-time analysis lock.
+// provider settings, quota admission, or the server's bounded analysis queue.
 export const SCAN_BATCH_LIMIT = 20;
 export const SCAN_BATCH_IMAGE_LIMIT = 24_000_000;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const terminal = new Set(['ready', 'added', 'undone', 'failed']);
+const receiptProgress = { queued: 0, processing: 1, failed: 2, ready: 3, added: 4, undone: 5 };
+// Concurrent polling and review may return out of order. Never let an older
+// response hide a confirmed addition or restore a receipt already undone.
+export function mergeScanReceipt(current, incoming) {
+  return current && incoming && current.id === incoming.id && (receiptProgress[current.status] ?? -1) > (receiptProgress[incoming.status] ?? -1) ? current : incoming;
+}
 export function batchItemState(item) {
   if (item.skipped) return 'skipped';
   if (item.analysing) return 'processing';
@@ -42,10 +48,10 @@ export function restoreBatchSnapshot(raw, owner) {
 function status(error) { return error?.statusCode || error?.status || error?.response?.status; }
 function message(error) { return error?.data?.message || error?.message || 'The queue stopped. Check the scan before retrying.'; }
 function validReceipt(receipt, id) {
-  if (!receipt || receipt.id !== id || !['processing', ...terminal].includes(receipt.status)) throw new Error('The scan response could not be verified. Check the queue before retrying.');
+  if (!receipt || receipt.id !== id || !['queued', 'processing', ...terminal].includes(receipt.status)) throw new Error('The scan response could not be verified. Check the queue before retrying.');
   return receipt;
 }
-export async function runScanBatch(items, { api, availability, update, alive = () => true, paused = () => false, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+export async function runScanBatch(items, { api, availability, update, analyse, alive = () => true, paused = () => false, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   let processed = 0;
   for (const item of items) {
     if (!alive() || paused()) return { status: 'paused', processed };
@@ -61,10 +67,10 @@ export async function runScanBatch(items, { api, availability, update, alive = (
         if (!item.image) throw new Error('Reselect this original photo to retry the same request, or skip it. No new scan was sent.');
         const access = await availability();
         if (!alive() || paused()) return { status: 'paused', processed };
-        if (!access?.available) throw new Error(access?.message || 'Scanning is unavailable. Check your membership, allowance or the shared budget.');
+        if (!access?.available && !(analyse && access?.local_available)) throw new Error(access?.message || 'Scanning is unavailable. Check your membership, allowance or the shared budget.');
         update(item, { submitted: true, analysing: true, error: '' }); // Persist the ID before dispatch.
         try {
-          receipt = validReceipt(await api('/api/scans', { method: 'POST', body: { request_id: item.id, image: item.image } }), item.id);
+          receipt = validReceipt(await (analyse ? analyse(item, access) : api('/api/scans', { method: 'POST', body: { request_id: item.id, image: item.image } })), item.id);
         } catch (original) {
           // Never generate a new ID or blindly repeat a potentially charged call.
           if (!alive()) return { status: 'paused', processed };
@@ -74,8 +80,8 @@ export async function runScanBatch(items, { api, availability, update, alive = (
       }
       if (!alive()) return { status: 'paused', processed };
       update(item, { receipt, analysing: false, error: '' });
-      while (receipt.status === 'processing') {
-        await wait(2500);
+      while (['queued', 'processing'].includes(receipt.status)) {
+        await wait(1000);
         if (!alive()) return { status: 'paused', processed };
         receipt = validReceipt(await api('/api/scans/' + item.id), item.id);
         if (!alive()) return { status: 'paused', processed };

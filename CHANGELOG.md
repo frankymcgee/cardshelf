@@ -1,3 +1,10 @@
+## 0.68.0 — 2026-12-10
+
+- Read English/Japanese card identifiers and PSA labels on the device using self-hosted OCR and barcode assets. Local catalogue matches use no AI scan allowance; OpenAI remains the fallback.
+- Queue cloud recognition with two active requests globally and one per member, retaining budget reservations and retry receipts. Review completed batch results and capture further photos while recognition continues.
+- Add individual PSA slab ownership with exact printing, grade, certificate, notes, duplicate checks, revisioned edits and safe retry/removal. Keep graded holdings separate from raw quantities and prices.
+- Add another copy of a confirmed card without repeating photo recognition, and preserve confirmed/undone results when polling responses arrive late.
+
 ## 0.67.0 — 2026-12-10
 
 - Add Top Pulls for imported Pokémon sets, with price-ranked confirmed regular printings, exact-finish ownership/wishlist filters, pagination and visible distribution/price coverage. Keep unpriced eligible cards browsable and exclude promos, product exclusives and unconfirmed distribution from pull rankings.

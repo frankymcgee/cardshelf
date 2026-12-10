@@ -75,6 +75,8 @@ jobs:
       - run: npm run test:release-ui
       - run: npm run test:scan-batch-ui
       - run: npm run test:scanning-ui
+      - run: npm run test:slabs-ui
+      - run: npm run test:local-scanning-ui
       - run: npm run test:ads-ui
       - run: npm run test:pricing-ui
       - run: npm run test:affiliates-ui
@@ -101,6 +103,8 @@ jobs:
             test-results/affiliate-live
             test-results/binder-completion
             test-results/scan-batch
+            test-results/slabs
+            test-results/local-scanning
             test-results/value-history
             test-results/collection-ui
             test-results/top-pulls

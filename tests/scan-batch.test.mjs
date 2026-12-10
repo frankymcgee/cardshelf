@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {batchItemState,batchHasWork,batchSummary,batchSnapshot,restoreBatchSnapshot,runScanBatch} from '../shared/scan-batch.mjs';
+import {mergeScanReceipt,batchItemState,batchHasWork,batchSummary,batchSnapshot,restoreBatchSnapshot,runScanBatch} from '../shared/scan-batch.mjs';
 const item=(patch={})=>({id:randomUUID(),fingerprint:randomUUID().replaceAll('-','').repeat(2),image:'data:image/jpeg;base64,YWJj',submitted:false,skipped:false,receipt:null,error:'',...patch});
 const receipt=(i,status='ready')=>({id:i.id,status,candidates:[],error:''});
 const dependencies=(extra={})=>({api:async()=>{},availability:async()=>({available:true}),update:(i,p)=>Object.assign(i,p),wait:async()=>{},...extra});
@@ -88,4 +88,24 @@ test('leaving during analysis stops all follow-up polls, writes and subsequent u
 });
 test('a mismatched receipt never becomes a review result for another queued card',async()=>{
   const a=item();const result=await runScanBatch([a],dependencies({api:async()=>({id:randomUUID(),status:'ready'})}));assert.equal(result.status,'stopped');assert.equal(a.receipt,null);
+});
+
+test('late read responses cannot downgrade a reviewed, saved or undone receipt',()=>{
+  const a=item(),ready=receipt(a),added={...receipt(a,'added'),addition:{quantity:1}},undone=receipt(a,'undone');
+  for(const stale of ['queued','processing'])assert.equal(mergeScanReceipt(ready,receipt(a,stale)),ready);
+  for(const stale of ['queued','processing','failed','ready'])assert.equal(mergeScanReceipt(added,receipt(a,stale)),added);
+  assert.equal(mergeScanReceipt(undone,added),undone);assert.equal(mergeScanReceipt(added,undone),undone);
+  assert.equal(mergeScanReceipt(receipt(a,'failed'),ready),ready,'Late provider settlement may recover a failed receipt');
+  const different=receipt(item());assert.equal(mergeScanReceipt(undone,different),different);
+});
+
+test('a cloud-only batch runner does not upload when only local recognition is available',async()=>{
+ const a=item();let posts=0;
+ const result=await runScanBatch([a],dependencies({availability:async()=>({available:false,local_available:true}),api:async()=>{posts++;return receipt(a);}}));
+ assert.equal(result.status,'stopped');assert.equal(posts,0);assert.equal(a.submitted,false);
+});
+test('local batch recognition remains available after the cloud allowance is exhausted',async()=>{
+ const a=item();let local=0,posts=0;
+ const result=await runScanBatch([a],dependencies({availability:async()=>({available:false,local_available:true}),analyse:async()=>{local++;return {...receipt(a),provider:'local'};},api:async()=>{posts++;}}));
+ assert.equal(result.status,'complete');assert.equal(local,1);assert.equal(posts,0);
 });

@@ -4,6 +4,8 @@ const props = defineProps<{ state: any, canAnalyse: boolean, selectedId: string,
 const emit = defineEmits<{ files: [files: File[]], start: [], pause: [], review: [id: string], skip: [item: any], clear: [], refresh: [] }>()
 const clearing = ref(false)
 const locked = computed(() => props.disabled || props.state.locked)
+const captureLocked = computed(() => props.disabled || props.state.preparing || props.state.restoring)
+const reviewLocked = computed(() => props.disabled || props.state.restoring)
 const labels: Record<string, string> = { queued: 'Queued', check: 'Check receipt', processing: 'Analysing', ready: 'Ready to review', added: 'Added', undone: 'Undone', failed: 'Recognition failed', skipped: 'Skipped', photo: 'Reselect original photo' }
 function files(event: Event) {
   const input = event.target as HTMLInputElement
@@ -17,13 +19,13 @@ function files(event: Event) {
     <p v-if="state.notice" class="alert info batch-notice" role="status">{{ state.notice }}</p>
     <p v-if="state.storageWarning" class="alert warning">{{ state.storageWarning }}</p>
     <div class="batch-upload">
-      <label>Choose card photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="locked" @change="files" /></label>
-      <label>Take another card photo<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="locked" @change="files" /></label>
+      <label>Choose card photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="captureLocked" @change="files" /></label>
+      <label>Take another card photo<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="captureLocked" @change="files" /></label>
     </div>
     <p v-if="state.preparing || state.restoring" role="status">{{ state.preparing ? 'Preparing photos one at a time…' : 'Checking saved scan receipts…' }}</p>
     <template v-if="state.items.length">
       <dl class="batch-stats"><div><dt>To analyse / check</dt><dd>{{ state.summary.queued }}</dd></div><div><dt>Ready to review</dt><dd>{{ state.summary.ready }}</dd></div><div><dt>Added</dt><dd>{{ state.summary.added }}</dd></div><div><dt>Skipped</dt><dd>{{ state.summary.skipped }}</dd></div></dl>
-      <p class="data-note">Keep the bottom-left set code and card number sharp and readable. Each new analysis uses one scan from your allowance, including failed recognition. Photos are processed sequentially; nothing is added automatically. Pause stops after the current photo.</p>
+      <p class="data-note">Keep the bottom-left set code and card number sharp and readable. Local matches do not use your AI allowance. Photos that need cloud recognition use one AI scan, including failed recognition. Review ready results and add more photos while the queue runs. Pause stops after the current photo.</p>
       <div class="button-row batch-actions">
         <button v-if="!state.running" class="button primary" :disabled="locked || !state.hasWork || !canAnalyse" @click="emit('start')">Analyse queued photos</button>
         <button v-else class="button secondary" :disabled="state.pauseRequested" @click="emit('pause')">{{ state.pauseRequested ? 'Pausing after this photo…' : 'Pause after this photo' }}</button>
@@ -33,15 +35,15 @@ function files(event: Event) {
       <div class="batch-items">
         <article v-for="(item, index) in state.items" :key="item.id" class="batch-item" :class="{ selected: selectedId === item.id }" :data-scan="item.id">
           <img v-if="item.image" :src="item.image" :alt="'Queued photo ' + (index + 1)" /><div v-else class="batch-photo-icon"><AppIcon name="cards" :size="24" /></div>
-          <div class="batch-item-copy"><strong>Photo {{ index + 1 }}</strong><span class="badge" :class="{ green: item.receipt?.status === 'added' }">{{ labels[batchItemState(item)] }}</span><small v-if="item.receipt?.addition">{{ item.receipt.addition.quantity }} × {{ item.receipt.addition.name }} · {{ item.receipt.addition.printing_label }}</small><small v-if="item.error || item.receipt?.error" class="danger-text">{{ item.error || item.receipt.error }}</small></div>
+          <div class="batch-item-copy"><strong>Photo {{ index + 1 }}</strong><span class="badge" :class="{ green: item.receipt?.status === 'added' }">{{ labels[batchItemState(item)] }}</span><small v-if="item.receipt?.addition">{{ item.receipt.addition.quantity }} × {{ item.receipt.addition.name }} · {{ item.receipt.addition.printing_label }}</small><small v-if="item.receipt?.provider === 'local'">Matched on your device · no AI scan used</small><small v-else-if="item.analysing && item.stage">{{ ({ local: 'Reading on your device…', matching: 'Checking the catalogue…', cloud: 'Cloud recognition…' } as Record<string, string>)[item.stage] }}</small><small v-if="item.error || item.receipt?.error" class="danger-text">{{ item.error || item.receipt.error }}</small></div>
           <div class="batch-item-actions">
-            <button v-if="item.submitted && !item.skipped" class="button secondary" :disabled="locked" @click="emit('review', item.id)">{{ ['ready', 'added', 'undone'].includes(item.receipt?.status) ? 'Review photo ' : 'Check photo ' }}{{ index + 1 }}</button>
-            <button v-if="!['added', 'undone', 'processing'].includes(item.receipt?.status)" class="text-button" :disabled="locked" @click="emit('skip', item)">{{ item.skipped ? 'Restore photo ' : 'Skip photo ' }}{{ index + 1 }}</button>
+            <button v-if="item.submitted && !item.skipped && item.receipt" class="button secondary" :disabled="reviewLocked" @click="emit('review', item.id)">{{ ['ready', 'added', 'undone'].includes(item.receipt?.status) ? 'Review photo ' : 'Check photo ' }}{{ index + 1 }}</button>
+            <button v-if="!['added', 'undone', 'queued', 'processing'].includes(item.receipt?.status)" class="text-button" :disabled="reviewLocked || item.analysing" @click="emit('skip', item)">{{ item.skipped ? 'Restore photo ' : 'Skip photo ' }}{{ index + 1 }}</button>
           </div>
         </article>
       </div>
     </template>
-    <p class="data-note">Photos stay in this tab’s memory, not browser storage or CardShelf’s database. This tab remembers request IDs for recovery; after a reload, reselect unprocessed original photos. Submitted results and saved additions remain on the server.</p>
+    <p class="data-note">Photos stay in this tab’s memory. Only cloud fallback sends a photo for external recognition; photos are not stored in CardShelf’s database. This tab remembers request IDs for recovery; after a reload, reselect unprocessed original photos. Submitted results and saved additions remain on the server.</p>
     <AppModal :open="clearing" title="Clear scanning queue?" @close="clearing = false"><p>This removes this tab’s queue and unsent photos. It does not delete scan receipts, undo additions or change your binder.</p><div class="button-row"><button class="button secondary" @click="clearing = false">Keep queue</button><button class="button primary" :disabled="locked" @click="emit('clear'); clearing = false">Clear this queue</button></div></AppModal>
   </section>
 </template>

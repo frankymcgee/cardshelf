@@ -3,7 +3,7 @@ import sharp from 'sharp';
 const owner='11111111-aaaa-4111-8111-111111111111',binderId='22222222-bbbb-4222-8222-222222222222',normal='33333333-cccc-4333-8333-333333333333',holo='44444444-dddd-4444-8444-444444444444';
 const photos=await Promise.all(['#dfc955','#7abb8e','#efadcb'].map(async(fill,index)=>({name:'private-card-'+index+'.png',mimeType:'image/png',buffer:await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420"><rect width="300" height="420" rx="16" fill="${fill}"/><text x="20" y="40" font-size="20">Fixture ${index+1}</text><rect x="20" y="70" width="260" height="180" rx="8" fill="#bde0ec"/><text x="20" y="390" font-size="18">025 / 100 TEST</text></svg>`)).png().toBuffer()})));
 const card={id:'en:batch-fixture-025',game:'pokemon',language:'en',name:'Batch Pikachu',local_id:'025',set_name:'Batch fixture set',image_url:'/fixture-scan-batch-card.png',printings:[{id:normal,key:'normal',label:'Normal'},{id:holo,key:'holo',label:'Holo'}],match_evidence:['Card number','Name'],match_strength:'Multiple details match'};
-async function fixtures(page,{theme='light',limit=0,lostUpload=false,lostSave=false,delayed=false,tracking=false,full=false,disabled=false,failed=false}={}){
+async function fixtures(page,{theme='light',limit=0,lostUpload=false,lostSave=false,delayed=false,delayAt=0,tracking=false,full=false,disabled=false,failed=false}={}){
   const calls=[],errors=[],receipts=new Map();let quantity=2,revision=7,release;
   const binder={id:binderId,title:'Batch binder',game:'pokemon',binder_type:tracking?'tracking':'collection',columns:2,rows:2,page_count:1,revision:4,slots:full?Array.from({length:4},(_,position)=>({position,printing_id:normal})):tracking?[{position:2,printing_id:holo,is_collected:false}]:[]};
   page.on('pageerror',e=>errors.push(e.message));page.on('dialog',dialog=>dialog.accept());
@@ -25,8 +25,9 @@ async function fixtures(page,{theme='light',limit=0,lostUpload=false,lostSave=fa
     else if(path==='/api/scans'&&method==='POST'){
       if(receipts.has(body.request_id))data=receipts.get(body.request_id);
       else{
-        const r={id:body.request_id,status:delayed?'processing':failed?'failed':'ready',observations:{card_count:1,readable:true},candidates:[card],created_at:new Date().toISOString(),error:failed?'Recognition failed.':''};receipts.set(r.id,r);
-        if(delayed){delayed=false;await new Promise(resolve=>release=()=>{r.status='ready';resolve()})}
+        const waitHere=delayed||delayAt===receipts.size+1;
+        const r={id:body.request_id,status:waitHere?'processing':failed?'failed':'ready',observations:{card_count:1,readable:true},candidates:[card],created_at:new Date().toISOString(),error:failed?'Recognition failed.':''};receipts.set(r.id,r);
+        if(waitHere){delayed=false;await new Promise(resolve=>release=()=>{r.status='ready';resolve()})}
         data=r;
       }
       if(lostUpload){lostUpload=false;return route.abort('failed')}
@@ -93,6 +94,33 @@ test('duplicate photos are ignored and session storage excludes image data and f
 test('pause waits for the current photo then an explicit continue processes the rest',async({page})=>{
   const state=await fixtures(page,{delayed:true});await queue(page);await analyse(page);await expect.poll(()=>posts(state).length).toBe(1);await expect(page.getByRole('button',{name:'Pause after this photo',exact:true})).toBeEnabled();await page.getByRole('button',{name:'Pause after this photo',exact:true}).click();state.release();
   await expect(page.locator('.batch-notice')).toContainText('Queue paused');expect(posts(state)).toHaveLength(1);await page.getByRole('button',{name:'Analyse queued photos',exact:true}).click();await expect(page.getByRole('button',{name:'Review photo 2',exact:true})).toBeEnabled();expect(posts(state)).toHaveLength(2);
+});
+test('ready cards can be saved and another photo captured while the next analysis is still running',async({page})=>{
+  const state=await fixtures(page,{delayAt:2});await queue(page);await analyse(page);
+  await expect.poll(()=>posts(state).length).toBe(2);
+  await expect(page.getByRole('button',{name:'Review photo 1',exact:true})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Clear queue',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Single card scanning',exact:true})).toBeDisabled();
+  await expect(page.getByLabel('Take another card photo',{exact:true})).toBeEnabled();
+  try{
+    await review(page,1,2);
+    await page.getByRole('button',{name:'Confirm & add to collection',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Another card on your shelf.'})).toBeVisible();
+    expect(state.quantity()).toBe(3);expect(posts(state)).toHaveLength(2);
+    await expect(page.getByRole('button',{name:'Pause after this photo',exact:true})).toBeEnabled();
+    await upload(page,[photos[2]]);await expect(page.locator('.batch-item')).toHaveCount(3);
+    await expect(page.locator('.batch-item').nth(0)).toContainText('Added');
+    await expect(page.getByRole('button',{name:'Clear queue',exact:true})).toBeDisabled();
+    await expect(page.getByRole('button',{name:'Single card scanning',exact:true})).toBeDisabled();
+    expect(posts(state)).toHaveLength(2);
+  }finally{state.release()}
+  await expect(page.getByRole('button',{name:'Review photo 3',exact:true})).toBeEnabled();
+  expect(posts(state)).toHaveLength(3);
+  await review(page,2,3);await expect(page.getByTestId('scan-placement')).toContainText('already set up');
+  await page.getByRole('button',{name:'Confirm & add to collection',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Another card on your shelf.'})).toBeVisible();
+  expect(state.quantity()).toBe(4);expect(state.calls.filter(c=>c.path.endsWith('/confirm')).map(c=>c.body.entry_revision)).toEqual([7,8]);
+  expect(state.errors).toEqual([]);await fits(page);
 });
 test('allowance exhaustion stops new calls while analysed cards remain reviewable',async({page})=>{
   const state=await fixtures(page,{limit:1});await queue(page);await analyse(page);await expect(page.locator('.batch-panel .alert.error')).toContainText('Monthly limit');expect(posts(state)).toHaveLength(1);await review(page);await expect(page.getByRole('button',{name:'Confirm & add to collection',exact:true})).toBeEnabled();
