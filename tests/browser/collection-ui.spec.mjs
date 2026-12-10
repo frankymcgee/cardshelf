@@ -52,6 +52,23 @@ async function fixtures(page, theme = 'light', mode = 'collection', pageCount = 
   return {errors, calls, writes};
 }
 async function fits(page) {expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);}
+test('quick tracking shows ownership beside the number and the market price below', async ({page}) => {
+  await fixtures(page, 'light', 'quick');
+  await page.route('**/api/binders/' + binderId, async route => {
+    const slots = [0, 1, 2].map((quantity, position) => ({
+      ...card, ...normal, card_id: card.id, printing_id: normal.id, position,
+      local_id: '00' + (position + 1), owned: quantity > 0, owned_quantity: quantity,
+      market_price: position === 2 ? null : {amount: 12.5, currency: 'AUD', approximate: position === 1}
+    }));
+    await route.fulfill({json: {...binders[0], quick_tracking: true, revision: 1, slots}});
+  });
+  await page.goto('/binders/' + binderId);
+  const cards = page.locator('.quick-card:not(.empty)');
+  await expect(cards.nth(0).locator(':scope > small')).toHaveText(['#001 · 0 Owned', '$12.50 AUD']);
+  await expect(cards.nth(1).locator(':scope > small')).toHaveText(['#002 · 1 Owned', '≈ $12.50 AUD']);
+  await expect(cards.nth(2).locator(':scope > small')).toHaveText(['#003 · 2 Owned', 'No price']);
+});
+
 for (const theme of ['light', 'dark']) {
   test(theme + ' overview shows useful totals and binders before optional charts', async ({page}, info) => {
     const state = await fixtures(page, theme); await page.goto('/app');
