@@ -58,7 +58,10 @@ async function fixtures(page, context) {
       }
       data = receipt;
     }
-    else if (path.startsWith('/api/scans/') && method === 'GET') data = receipts.get(path.split('/').pop()) ?? null;
+    else if (path.startsWith('/api/scans/') && method === 'GET') {
+      data = receipts.get(path.split('/').pop());
+      if (!data) return route.fulfill({ status: 404, json: { message: 'Scan not found' } });
+    }
     else if (path === '/api/cards/' + cardId) data = cardState;
     else if (path === '/api/cards/' + cardId + '/prices') data = { printings: [] };
     else if (path === '/api/slabs' && method === 'GET') data = { items: slabs, total: slabs.length, page: 1, limit: 24 };
@@ -132,6 +135,47 @@ test('adding another known copy uses a fresh receipt and current ownership revis
   expect(state.workers.filter(url => url.endsWith('/ocr/v1/worker.min.js'))).toHaveLength(1);
   expect(state.external).toEqual([]);
   expect(state.errors).toEqual([]);
+});
+
+test('a later scan recovers after a slow model times out without overlapping OCR workers', async ({ page, context }) => {
+  const state = await fixtures(page, context);
+  const active = new Set();
+  let maximumActive = 0, modelRequests = 0, releaseModel;
+  const heldModel = new Promise(resolve => { releaseModel = resolve; });
+  page.on('worker', worker => {
+    active.add(worker); maximumActive = Math.max(maximumActive, active.size);
+    worker.on('close', () => active.delete(worker));
+  });
+  await context.route('**/ocr/v1/lang/eng.traineddata.gz', async route => {
+    if (++modelRequests === 1) await heldModel;
+    await route.continue();
+  });
+  try {
+    await page.clock.install();
+    await page.goto('/scan');
+    await expect.poll(() => modelRequests, { timeout: 15000 }).toBe(1);
+    await page.locator('input[type=file]').setInputFiles({ name: 'synthetic-local-card.png', mimeType: 'image/png', buffer: rawPhoto });
+    await page.getByRole('button', { name: 'Find this card', exact: true }).click();
+    await page.clock.fastForward(16000);
+    await expect(page.getByRole('alert')).toContainText('No clear local match was found');
+    expect(state.calls.filter(call => call.path === '/api/scans/local')).toHaveLength(0);
+    expect(state.workers).toHaveLength(1);
+
+    // Retry while the old model is still in flight. It must be allowed to
+    // finish/terminate before a fresh worker is created for this user action.
+    await page.getByRole('button', { name: 'Find this card', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Reading on your device…', exact: true })).toBeVisible();
+    expect(state.workers).toHaveLength(1);
+    releaseModel();
+    await expect(page.getByTestId('scan-local-match')).toBeVisible({ timeout: 25000 });
+    await expect(page.getByTestId('scan-observed-id')).toContainText('025 / 198');
+    expect(state.workers).toHaveLength(2);
+    expect(maximumActive).toBe(1);
+    expect(state.calls.filter(call => call.path === '/api/scans/local' && call.method === 'POST')).toHaveLength(1);
+    expect(state.calls.filter(call => call.path === '/api/scans' && call.method === 'POST')).toHaveLength(0);
+    expect(state.external).toEqual([]);
+    expect(state.errors).toEqual([]);
+  } finally { releaseModel(); }
 });
 
 test('real slab OCR and QR decoding fill ownership fields while cloud recognition is disabled', async ({ page, context }, info) => {

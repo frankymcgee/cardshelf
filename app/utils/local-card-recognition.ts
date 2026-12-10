@@ -15,6 +15,21 @@ interface RecognizerOptions {
   timeoutMs?: number
   onProgress?: (message: string) => void
 }
+interface WorkerGeneration {
+  languages: string
+  worker: OcrWorker | null
+  ready: Promise<OcrWorker>
+  settled: Promise<void>
+  retirement: Promise<void> | null
+  retiring: boolean
+  terminated: boolean
+  fail: (error: Error) => void
+}
+interface RecognitionOperation {
+  generation: WorkerGeneration | null
+  check: () => void
+  wait: <T>(operation: () => Promise<T>) => Promise<T>
+}
 
 const now = () => typeof performance === 'undefined' ? Date.now() : performance.now()
 const canRecognize = () => typeof document !== 'undefined' && typeof window !== 'undefined' && typeof Worker !== 'undefined'
@@ -84,31 +99,59 @@ async function readBarcode(canvas: HTMLCanvasElement): Promise<string | null> {
 /** One reusable OCR worker per scan screen; photos stay in the browser. */
 export function createLocalCardRecognizer(options: RecognizerOptions = {}) {
   const timeoutMs = Math.max(1000, Math.min(Number.isFinite(options.timeoutMs) ? options.timeoutMs! : 15000, 45000))
-  let worker: OcrWorker | null = null
-  let pendingWorker: Promise<OcrWorker> | null = null
-  let initialization: Promise<OcrWorker> | null = null
-  let rejectWorkerFailure: ((error: Error) => void) | null = null
-  let workerLanguages = ''
+  let current: WorkerGeneration | null = null
   let stopped = false
-  let failed = false
   let work = Promise.resolve()
 
   function report(message: string) { options.onProgress?.(message) }
-  function unavailable() { return stopped || failed || !canRecognize() }
-  function stopWorker() {
-    failed = true
-    const previous = worker
-    worker = null
-    if (previous) void previous.terminate().catch(() => {})
-    // Retain initialization's promise. If it finishes after a timeout/disposal,
-    // its continuation terminates that worker instead of leaking another one.
+  function unavailable() { return stopped || !canRecognize() }
+  async function terminate(generation: WorkerGeneration) {
+    const previous = generation.worker
+    generation.worker = null
+    if (previous) {
+      await previous.terminate().catch(() => {})
+      generation.terminated = true
+    }
   }
-  function serial<T>(operation: () => Promise<T>): Promise<T> {
-    const result = work.then(operation)
+  function retire(generation: WorkerGeneration): Promise<void> {
+    if (generation.retirement) return generation.retirement
+    generation.retiring = true
+    generation.fail(new Error('Local recognition stopped.'))
+    // createWorker does not expose its native worker until initialization ends.
+    // Wait for its late completion/cleanup before allowing a replacement.
+    generation.retirement = generation.worker ? terminate(generation) : generation.settled
+    return generation.retirement
+  }
+  function serial<T>(operation: (context: RecognitionOperation) => Promise<T>): Promise<T> {
+    const deadline = now() + timeoutMs
+    let cancelled = false
+    const cancel = () => {
+      cancelled = true
+      if (context.generation) void retire(context.generation)
+    }
+    const context: RecognitionOperation = {
+      generation: null,
+      check() {
+        if (cancelled || unavailable() || now() >= deadline) {
+          cancel()
+          throw new Error('Local recognition is unavailable.')
+        }
+      },
+      async wait(task) {
+        context.check()
+        const result = await withTimeout(task(), Math.max(1, deadline - now()), cancel)
+        context.check()
+        return result
+      }
+    }
+    const execution = work.then(() => { context.check(); return operation(context) })
+    const result = withTimeout(execution, timeoutMs, cancel)
+    // Release the queue at the deadline even if a terminated worker never
+    // resolves its old job. Every continuation checks its own cancelled state.
     work = result.then(() => {}, () => {})
-    return result
+    return result.finally(() => { cancelled = true })
   }
-  function assets() {
+  function assets(generation: WorkerGeneration) {
     const base = new URL(`${(options.assetBase ?? '/ocr/v1').replace(/\/$/, '')}/`, window.location.href)
     if (base.origin !== window.location.origin) throw new Error('Scanner files must be hosted by CardShelf.')
     return {
@@ -120,67 +163,102 @@ export function createLocalCardRecognizer(options: RecognizerOptions = {}) {
       workerBlobURL: false,
       // Tesseract otherwise rethrows worker errors in the browser's message
       // handler. Report failure through our fallback result instead.
-      errorHandler: () => {
-        stopWorker()
-        rejectWorkerFailure?.(new Error('Local recognition is unavailable.'))
-      }
+      errorHandler: () => { void retire(generation) }
     }
   }
-  async function getWorker(language: LocalScanLanguage): Promise<OcrWorker> {
-    if (unavailable()) throw new Error('Local recognition is unavailable.')
+  function createGeneration(languages: string): WorkerGeneration {
+    let generation: WorkerGeneration
+    let started = false
+    let fail!: (error: Error) => void
+    const failure = new Promise<never>((_resolve, reject) => { fail = reject })
+    const initialization = import('tesseract.js').then(({ createWorker }) => {
+      if (unavailable() || generation.retiring) throw new Error('Local recognition stopped.')
+      const configuration = assets(generation)
+      started = true
+      return createWorker(languages, 1, configuration)
+    }).then(async created => {
+      generation.worker = created
+      if (unavailable() || generation.retiring) {
+        await terminate(generation)
+        throw new Error('Local recognition stopped.')
+      }
+      return created
+    }).catch(error => {
+      // A cancelled/failed module load never created a native worker. It is safe
+      // to retry once that import settles; disposal must not start a late worker.
+      if (!started) generation.terminated = true
+      throw error
+    })
+    generation = {
+      languages, worker: null, ready: Promise.race([initialization, failure]),
+      settled: initialization.then(() => {}, () => {}), retirement: null, retiring: false, terminated: false, fail
+    }
+    // Retirement can happen just before an expired operation starts awaiting
+    // readiness. Keep that rejection observed even when its caller has left.
+    void generation.ready.catch(() => {})
+    return generation
+  }
+  async function getWorker(language: LocalScanLanguage, context: RecognitionOperation): Promise<OcrWorker> {
+    context.check()
     const languages = language === 'ja' ? 'eng+jpn' : 'eng'
-    if (!pendingWorker) {
+    if (current?.retiring) {
+      const previous = current
+      await context.wait(() => retire(previous))
+      // An initialization failure that never exposes a worker cannot be safely
+      // replaced in this screen. A timed-out successful initialization is
+      // terminated above and can be retried by the next user operation.
+      if (!previous.terminated) throw new Error('Local recognition is unavailable.')
+      if (current === previous) current = null
+    }
+    if (!current) {
       report('Loading scanner…')
-      const workerFailure = new Promise<never>((_resolve, reject) => { rejectWorkerFailure = reject })
-      initialization = import('tesseract.js').then(({ createWorker }) => createWorker(languages, 1, assets())).then(created => {
-        if (unavailable()) { void created.terminate().catch(() => {}); throw new Error('Local recognition stopped.') }
-        worker = created
-        workerLanguages = languages
-        return created
-      })
-      pendingWorker = Promise.race([initialization, workerFailure])
+      current = createGeneration(languages)
     }
-    const ready = await withTimeout(pendingWorker, timeoutMs, stopWorker)
-    if (unavailable()) throw new Error('Local recognition stopped.')
-    if (workerLanguages !== languages) {
-      report('Loading card language…')
-      await withTimeout(ready.reinitialize(languages, 1), timeoutMs, stopWorker)
-      workerLanguages = languages
+    const generation = current
+    context.generation = generation
+    try {
+      const ready = await context.wait(() => generation.ready)
+      if (generation.languages !== languages) {
+        report('Loading card language…')
+        await context.wait(() => ready.reinitialize(languages, 1))
+        generation.languages = languages
+      }
+      return ready
+    } catch (error) {
+      void retire(generation)
+      throw error
     }
-    return ready
   }
 
   return {
     warmup(language: LocalScanLanguage = 'en'): Promise<boolean> {
-      return serial(async () => {
-        try { await getWorker(language); return true }
-        catch { stopWorker(); return false }
-      })
+      return serial(async context => { await getWorker(language, context); return true }).catch(() => false)
     },
     recognize(image: string, { kind = 'card', language = 'en' }: { kind?: LocalScanKind; language?: LocalScanLanguage } = {}): Promise<LocalRecognitionResult> {
       const started = now()
       let barcode: string | null = null
       const finish = (result: Omit<LocalRecognitionResult, 'duration_ms'>): LocalRecognitionResult => ({ ...result, duration_ms: Math.max(0, Math.round(now() - started)) })
-      const operation = serial(async () => {
+      const operation = serial(async context => {
         let canvas: HTMLCanvasElement | null = null
         let region: HTMLCanvasElement | null = null
         if (unavailable()) return finish({ observation: null, slab: null, status: 'unavailable', warnings: [] })
         try {
-          canvas = await photoCanvas(image)
+          canvas = await context.wait(() => photoCanvas(image))
           if (kind === 'slab') {
             report('Reading slab barcode…')
-            try { barcode = await withTimeout(readBarcode(canvas), 4000) } catch { /* OCR can still read the label. */ }
+            try { barcode = await context.wait(() => withTimeout(readBarcode(canvas!), 4000)) }
+            catch { context.check() /* OCR can still read a missing barcode. */ }
           }
-          const ready = await getWorker(language)
+          const ready = await getWorker(language, context)
           report(kind === 'slab' ? 'Reading slab label…' : 'Reading card number…')
           region = kind === 'slab' ? crop(canvas, 0, canvas.width > canvas.height ? 1 : 0.38, 1600) : crop(canvas, 0.60, 0.40, 1600)
-          await withTimeout(ready.setParameters({ tessedit_pageseg_mode: '11' as PSM }), timeoutMs, stopWorker)
-          const result = await withTimeout(ready.recognize(region), timeoutMs, stopWorker)
+          await context.wait(() => ready.setParameters({ tessedit_pageseg_mode: '11' as PSM }))
+          const result = await context.wait(() => ready.recognize(region!))
           let parsed = parseLocalCardText(result.data.text, { kind, language, barcode, confidence: result.data.confidence })
           if (kind === 'slab' && !parsed.observation && region.height < canvas.height) {
             region.width = 0; region.height = 0
             region = crop(canvas, 0, 1, 1600)
-            const full = await withTimeout(ready.recognize(region), timeoutMs, stopWorker)
+            const full = await context.wait(() => ready.recognize(region!))
             const fullResult = parseLocalCardText(full.data.text, { kind, language, barcode, confidence: full.data.confidence })
             // Use one coherent reading rather than combining potentially
             // contradictory numbers from separate passes.
@@ -192,7 +270,7 @@ export function createLocalCardRecognizer(options: RecognizerOptions = {}) {
           if (kind === 'card' && parsed.observation && !parsed.observation.printed_total && !parsed.observation.set_code) {
             region.width = 0; region.height = 0
             region = crop(canvas, 0, 0.22, 1600)
-            const name = await withTimeout(ready.recognize(region), timeoutMs, stopWorker)
+            const name = await context.wait(() => ready.recognize(region!))
             parsed = parseLocalCardText(result.data.text, { kind, language, barcode, nameText: name.data.text, confidence: result.data.confidence })
           }
           return finish({ ...parsed, status: parsed.observation ? 'ready' : 'unreadable' })
@@ -206,16 +284,19 @@ export function createLocalCardRecognizer(options: RecognizerOptions = {}) {
       })
       // Include model warmup/queue time in one overall bound, not a fresh full
       // timeout for every crop. A slow local path can then fall back promptly.
-      return withTimeout(operation, timeoutMs, stopWorker).catch(() => {
+      return operation.catch(() => {
         const hints = parseLocalCardText('', { kind, language, barcode })
         return finish({ ...hints, status: 'unavailable' })
       })
     },
     async dispose(): Promise<void> {
       stopped = true
-      const previous = worker
-      worker = null
-      if (previous) await previous.terminate().catch(() => {})
+      const previous = current
+      if (previous) {
+        const ready = !!previous.worker
+        const retirement = retire(previous)
+        if (ready) await retirement
+      }
     }
   }
 }
