@@ -8,6 +8,7 @@ export default defineNuxtConfig({
     '/arena': { ssr: false }, '/arena/**': { ssr: false },
     '/battle': { ssr: false }, '/battle/**': { ssr: false },
     '/login': { ssr: false }, '/cards': { ssr: false }, '/cards/**': { ssr: false },
+    '/top-pulls': { ssr: false },
     '/binders': { ssr: false }, '/binders/**': { ssr: false },
     '/scan': { ssr: false },
     '/marketplace': { ssr: false }, '/marketplace/**': { ssr: false },

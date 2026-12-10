@@ -69,8 +69,8 @@ jobs:
             printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
           fi
           npx playwright install --with-deps chromium webkit
-      - run: npm run test:collection-ui
       - run: npm run test:top-pulls-ui
+      - run: npm run test:collection-ui
       - run: npm run test:security-ui
       - run: npm run test:release-ui
       - run: npm run test:scan-batch-ui

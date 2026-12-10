@@ -72,7 +72,9 @@ async function fixtures(page, {collection = true, theme = 'light', rawMode = 'no
 async function fits(page) {expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);}
 
 for (const theme of ['light', 'dark']) test(theme + ' top pulls retain rank, exact printing and unavailable PSA prices', async ({page}, info) => {
-  const state = await fixtures(page, {theme}); await page.goto('/top-pulls?set=' + encodeURIComponent(sets[0].id));
+  const state = await fixtures(page, {theme});
+  const response = await page.goto('/top-pulls?set=' + encodeURIComponent(sets[0].id));
+  expect(response?.status()).toBe(200);
   const tiles = page.locator('.pull-tile'); await expect(tiles).toHaveCount(3);
   await expect(tiles.first()).toContainText('$90.00 AUD'); await expect(tiles.first().locator('.pull-rank')).toHaveText('#1');
   await expect(tiles.last().locator('.pull-rank')).toHaveCount(0); await expect(tiles.last()).toContainText('Price unavailable');
@@ -110,7 +112,9 @@ test('sets remain language-specific and unconfirmed distribution is not presente
 });
 
 test('price-only access hides ownership and opens public card details without a forbidden filter request', async ({page}) => {
-  const state = await fixtures(page, {collection: false}); await page.goto('/top-pulls?set=' + encodeURIComponent(sets[0].id) + '&ownership=owned');
+  const state = await fixtures(page, {collection: false});
+  const response = await page.goto('/top-pulls?set=' + encodeURIComponent(sets[0].id) + '&ownership=owned');
+  expect(response?.status()).toBe(200);
   await expect(page.locator('.pull-tile')).toHaveCount(3);
   await expect(page.getByRole('group', {name: 'Filter pulls'})).toHaveCount(0); await expect(page.locator('.pull-ownership')).toHaveCount(0);
   expect(state.calls.filter(call => call.path === '/api/catalogue/top-pulls').every(call => call.query.ownership === 'all')).toBe(true);
