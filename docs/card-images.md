@@ -55,6 +55,20 @@ language against both sources before adding a mapping and regression fixtures.
 Do not infer mappings from names or substitute an older Energy card design.
 
 
+## Self-hosted Pokémon artwork
+
+The catalogue worker downloads Pokémon artwork between import and pricing jobs.
+It backfills imported cards and picks up new cards after import. It tries the
+full-size TCGdex artwork first, then the existing exact Pokémon and Limitless
+fallbacks when available. The worker stores a bounded WebP copy in the same
+database artwork store used by Magic and Yu-Gi-Oh! and switches the card to
+CardShelf's public artwork URL. Binders and the catalogue then load that URL.
+
+During backfill, cards still use their existing artwork sources. Missing images
+are eligible for another background attempt after one day. A set re-import
+preserves the local copy while the provider image identity stays the same.
+Existing collections and binders pick up the local URL as they reload.
+
 ## Device artwork cache — 0.57.1
 
 The production service worker reuses public card artwork after the browser has

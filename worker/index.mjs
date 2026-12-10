@@ -1,3 +1,4 @@
+import { cacheNextPokemonArtwork } from '../lib/pokemon-artwork.mjs';
 import { distributionProducts,saveAutomaticDistribution,tcgcsvPrintingFinishes } from '../lib/automatic-distribution.mjs';
 import { writeFile } from 'node:fs/promises';
 import { db,closeDatabase } from '../lib/db.mjs';
@@ -53,7 +54,13 @@ async function importCard(raw,lang,setId,requestedId,products) {
       VALUES(${id},${raw.id},${lang+':'+setId},${lang},${localId},${name},${String(raw.illustrator??'')},${String(raw.rarity??'')},
         ${String(raw.category??'')},${safeImageUrl(raw.image)},${dexIds},${tx.json(raw)})
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,illustrator=excluded.illustrator,rarity=excluded.rarity,
-        category=excluded.category,image_url=excluded.image_url,dex_ids=excluded.dex_ids,raw_data=excluded.raw_data,updated_at=now()`;
+        category=excluded.category,
+        image_url=CASE WHEN cards.image_url LIKE '/api/public/catalogue/artwork/%'
+          AND (cards.raw_data->>'image') IS NOT DISTINCT FROM (excluded.raw_data->>'image')
+          THEN cards.image_url ELSE excluded.image_url END,
+        artwork_checked_at=CASE WHEN (cards.raw_data->>'image') IS NOT DISTINCT FROM (excluded.raw_data->>'image')
+          THEN cards.artwork_checked_at ELSE NULL END,
+        dex_ids=excluded.dex_ids,raw_data=excluded.raw_data,updated_at=now()`;
     await saveAutomaticDistribution(tx,raw,lang,products);
     await reconcileProviderPrintings(tx,id,raw.variants,raw,tcgcsvPrintingFinishes(raw,lang,products));
   });
@@ -118,7 +125,10 @@ try {
           await sql`UPDATE jobs SET status='failed',message=${String(error.message).slice(0,500)},lease_token=NULL,finished_at=now()
             WHERE id=${job.id} AND lease_token=${job.lease_token}`;
         } finally {clearInterval(leaseTimer);}
-      } else await sleep(3000);
+      } else if (!stopping) {
+        await cacheNextPokemonArtwork(sql);
+        await sleep(3000);
+      }
       await recordDueValueHistory();
       await checkWishlistAlerts();
     } catch(error) {console.error('Worker loop:',error.message);await sleep(5000);}
