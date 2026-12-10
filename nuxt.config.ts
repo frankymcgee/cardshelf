@@ -10,7 +10,12 @@ export default defineNuxtConfig({
     '/login': { ssr: false }, '/cards': { ssr: false }, '/cards/**': { ssr: false },
     '/top-pulls': { ssr: false },
     '/binders': { ssr: false }, '/binders/**': { ssr: false },
-    '/scan': { ssr: false },
+    '/scan': { ssr: false }, '/slabs': { ssr: false },
+    '/ocr/v1/**': { headers: {
+      'cache-control': 'public, max-age=31536000, immutable',
+      'content-security-policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'",
+      'x-content-type-options': 'nosniff'
+    } },
     '/marketplace': { ssr: false }, '/marketplace/**': { ssr: false },
     '/games': { ssr: false }, '/register': { ssr: false },
     '/security': { ssr: false }, '/verify-email': { ssr: false },

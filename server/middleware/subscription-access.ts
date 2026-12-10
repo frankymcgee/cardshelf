@@ -28,6 +28,7 @@ export default defineEventHandler(event => platformResult(async () => {
   if (/^\/api\/prices(?:\/|$)/.test(path) || /^\/api\/cards\/[^/]+\/prices$/.test(path)) needs('prices')
   if ((path === '/api/collection' && method === 'PUT') ||
       (path === '/api/collection/wishlist' && method === 'POST')) needs('collection')
+  if ((path === '/api/slabs' && method === 'POST') || (/^\/api\/slabs\/[^/]+$/.test(path) && method === 'PATCH')) needs('collection')
   if (path === '/api/collection/import' && method === 'POST') needs('exports')
   if (path.startsWith('/api/marketplace/')) {
     // Existing conversations, withdrawal and seller status management remain accessible.

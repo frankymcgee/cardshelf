@@ -11,14 +11,16 @@ import { CARD_ARTWORK_CSP_SOURCES } from '../../shared/card-images.mjs'
 export default defineEventHandler(async event => {
   const [path = ''] = event.path.split('?', 1)
   const isPublicWebsite = publicPage(path)
+  const recognitionAsset = path.startsWith('/ocr/v1/')
   setHeader(event, 'X-Robots-Tag', isPublicWebsite ? 'index, follow' : 'noindex, nofollow')
-  if (!isPublicWebsite && !event.path.startsWith('/_nuxt/')) setHeader(event, 'Cache-Control', 'no-store')
+  if (recognitionAsset) setHeader(event, 'Cache-Control', 'public, max-age=31536000, immutable')
+  if (!recognitionAsset && !isPublicWebsite && !event.path.startsWith('/_nuxt/')) setHeader(event, 'Cache-Control', 'no-store')
   setHeader(event, 'X-Content-Type-Options', 'nosniff')
   setHeader(event, 'X-Frame-Options', 'DENY')
   setHeader(event, 'Referrer-Policy', 'no-referrer')
   setHeader(event, 'Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
   if (process.env.NODE_ENV === 'production') setHeader(event, 'Content-Security-Policy',
-    `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' ${CARD_ARTWORK_CSP_SOURCES} https://files.stripe.com https://stripe-camo.global.ssl.fastly.net data:; connect-src 'self'${path === '/sw.js' ? ' ' + CARD_ARTWORK_CSP_SOURCES : ''}; font-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`)
+    `default-src 'self'; script-src 'self' 'unsafe-inline'${recognitionAsset ? " 'wasm-unsafe-eval'" : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' ${CARD_ARTWORK_CSP_SOURCES} https://files.stripe.com https://stripe-camo.global.ssl.fastly.net data:; connect-src 'self'${path === '/sw.js' ? ' ' + CARD_ARTWORK_CSP_SOURCES : ''}; font-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`)
   if (adsensePageKind(event.path) && event.method === 'GET') {
     // A document can differ by session and must never be shared by a CDN/cache.
     setHeader(event, 'Cache-Control', 'private, no-store')

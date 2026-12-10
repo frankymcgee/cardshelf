@@ -1,6 +1,6 @@
 {
   "name": "cardshelf",
-  "version": "0.67.0",
+  "version": "0.68.0",
   "private": true,
   "type": "module",
   "description": "A standalone, self-hosted card collection and binder planner.",
@@ -9,12 +9,12 @@
   },
   "scripts": {
     "dev": "nuxt dev --host 0.0.0.0",
-    "build": "nuxt build",
+    "build": "node scripts/prepare-ocr-assets.mjs && nuxt build",
     "audit:runtime": "node scripts/audit-runtime.mjs",
     "audit:arena-moves": "node scripts/audit-arena-moves.mjs",
     "probe:arena-engine": "node scripts/probe-arena-engine.mjs",
     "start": "node .output/server/index.mjs",
-    "postinstall": "node scripts/prepare-dependencies.mjs && nuxt prepare",
+    "postinstall": "node scripts/prepare-dependencies.mjs && node scripts/prepare-ocr-assets.mjs && nuxt prepare",
     "typecheck": "nuxt typecheck",
     "test": "node --test tests/*.test.mjs",
     "test:integration": "node --test --test-concurrency=1 tests/integration/*.test.mjs",
@@ -39,16 +39,23 @@
     "test:card-images-ui": "playwright test --config=tests/browser/card-images.config.mjs",
     "test:binder-cover-ui": "playwright test --config=tests/browser/binder-cover.config.mjs",
     "test:security-ui": "playwright test --config=tests/browser/account-security.config.mjs",
-    "test:top-pulls-ui": "playwright test --config=tests/browser/top-pulls.config.mjs"
+    "test:top-pulls-ui": "playwright test --config=tests/browser/top-pulls.config.mjs",
+    "test:slabs-ui": "playwright test --config=tests/browser/slabs.config.mjs",
+    "test:local-scanning-ui": "playwright test --config=tests/browser/local-scanning.config.mjs"
   },
   "dependencies": {
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.0.3",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/jpn": "1.0.0",
+    "@zxing/browser": "0.2.1",
+    "@zxing/library": "0.23.0",
     "nodemailer": "10.6.0",
     "otplib": "13.5.0",
     "postgres": "3.4.7",
     "qrcode": "1.5.4",
     "sharp": "0.35.5",
+    "tesseract.js": "7.0.0",
     "web-push": "3.6.7"
   },
   "devDependencies": {

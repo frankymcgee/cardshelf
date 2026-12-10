@@ -1,4 +1,4 @@
-# CardShelf 0.67.0
+# CardShelf 0.68.0
 
 Independent, self-hosted card collection software. Public product pages lead into a
 private collector workspace with card catalogues, collection records, set/series
@@ -167,27 +167,38 @@ Sources: [Auto ads formats](https://support.google.com/adsense/answer/9261805),
 
 ## Card photo scanning
 
-Open **Collection → Scan a card**, or start from a Pokémon Collection or Tracking binder.
-Take or upload one English or Japanese card photo, review catalogue matches,
-choose its printing and condition, then confirm the copies to add. Optional binder
-placement finds an existing matching pocket or the first empty pocket automatically.
-Choose another empty Collection pocket for an extra placement, or mark a prepared
-Tracking pocket collected. The selected binder is retained between scans, and
-guarded Undo restores the changes made by that scan.
+Open **Collection → Scan a card**, or start from a Pokémon Collection or Tracking
+binder. English/Japanese text recognition runs on the device first using scanner
+assets served by CardShelf. Imported catalogue matches require explicit printing,
+condition and quantity confirmation. Available OpenAI recognition handles photos
+that local reading cannot match. Local matches use no AI scan allowance or budget;
+catalogue matching and ownership saves still require the server.
 
-Choose **Scan a batch** to queue up to 20 separate card-front photos. Recognition
-runs sequentially with pause/resume, duplicate-photo detection and existing tier
-allowances (`0` is unlimited). Review each card’s exact printing, condition and
-quantity before saving to the shared binder destination. Queue request IDs survive
-a reload in the same tab; photos do not, so reselect unprocessed originals when
-resuming. Saved receipts recover without another paid analysis.
+Optional binder placement reuses a matching pocket or the first empty one, and
+Tracking placement marks the selected checklist pocket collected. The destination
+is retained between scans; guarded Undo restores that addition's changes.
+**Add another copy** reopens review without another photo or AI request.
 
-Scanning starts disabled. **More → Administration → Card scanning** lets administrators save an
-encrypted OpenAI API key, choose the model and reasoning settings, edit the
-recognition prompt, and set model prices, a shared budget and member allowance.
-Usage reports support a future GPU hosting comparison. The existing CPU server handles
-bounded image preparation; recognition runs through the OpenAI API. See
-[scanning setup, accounting and privacy](docs/CARD_SCANNING.md).
+Choose **Scan a batch** for up to 20 separate card-front photos. Review completed
+cards and capture more photos while later recognition continues. Pause/resume,
+duplicate-photo detection and same-tab request-ID recovery remain available;
+reselect unprocessed originals after a reload. The server's bounded cloud queue
+allows two active analyses across the installation, one per user, while preserving
+spending reservations and idempotent receipts.
+
+Cloud fallback starts disabled. **More → Administration → Card scanning** manages
+its encrypted OpenAI key, model/prompt, prices, shared budget and member allowance.
+Local recognition needs no new credential or host setting. The normal dependency
+install/build prepares its worker and English/Japanese language assets; migrations
+`049_local_scan_queue.sql` and `050_slab_ownership.sql` run during normal upgrade.
+The first model load can take longer; device performance has not been benchmarked.
+See [scanning setup, accounting and privacy](docs/CARD_SCANNING.md).
+
+**Collection → My slabs** records individual PSA holdings with a printing, grade,
+certificate and notes. Read the label locally or enter it manually, review the
+details, and save without waiting for pricing. Duplicate active certificates are
+prevented within an account. Slabs remain separate from raw card quantities; no
+paid graded-price API is connected. See [slab ownership](docs/SLAB_OWNERSHIP.md).
 
 ## Account security
 

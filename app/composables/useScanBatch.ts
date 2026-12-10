@@ -1,4 +1,4 @@
-import { batchHasWork, batchSnapshot, batchSummary, restoreBatchSnapshot, runScanBatch, SCAN_BATCH_IMAGE_LIMIT, SCAN_BATCH_LIMIT } from '../../shared/scan-batch.mjs'
+import { mergeScanReceipt, batchHasWork, batchSnapshot, batchSummary, restoreBatchSnapshot, runScanBatch, SCAN_BATCH_IMAGE_LIMIT, SCAN_BATCH_LIMIT } from '../../shared/scan-batch.mjs'
 import { prepareCardScanPhoto, cardScanPhotoFingerprint } from '../utils/scan-photo'
 export function useScanBatch() {
   const api = useApi(), auth = useAuth()
@@ -15,6 +15,7 @@ export function useScanBatch() {
   }
   function update(item: any, patch: any) {
     if (!alive) return
+    if (patch.receipt) patch = { ...patch, receipt: mergeScanReceipt(item.receipt, patch.receipt) }
     Object.assign(item, patch)
     if (['added', 'undone'].includes(item.receipt?.status)) item.image = ''
     persist()
@@ -43,7 +44,7 @@ export function useScanBatch() {
     finally { if (alive) restoring.value = false }
   }
   async function addFiles(files: File[]) {
-    if (!alive || !owner || locked.value || !files.length) return
+    if (!alive || !owner || preparing.value || restoring.value || !files.length) return
     if (files.length > SCAN_BATCH_LIMIT) { error.value = 'Choose no more than 20 photos at once.'; return }
     preparing.value = true; error.value = ''; notice.value = ''
     let duplicates = 0, accepted = 0
@@ -66,16 +67,16 @@ export function useScanBatch() {
       if (alive) { preparing.value = false; notice.value = `${accepted} photo${accepted === 1 ? '' : 's'} queued${duplicates ? `; ${duplicates} duplicate${duplicates === 1 ? '' : 's'} ignored. For multiple copies, change the quantity during review` : ''}.` }
     }
   }
-  async function start(availability: () => Promise<any>) {
+  async function start(availability: () => Promise<any>, analyse?: (item: any, access: any) => Promise<any>) {
     if (!alive || !owner || locked.value || !hasWork.value) return
     running.value = true; pauseRequested.value = false; error.value = ''; notice.value = ''
     try {
-      const result = await runScanBatch(items.value, { api, availability, update, alive: () => alive, paused: () => pauseRequested.value,
+      const result = await runScanBatch(items.value, { api, availability, update, analyse, alive: () => alive, paused: () => pauseRequested.value,
         wait: (ms: number) => new Promise<void>(resolve => { const timer = setTimeout(() => { cancelWait = undefined; resolve() }, ms); cancelWait = () => { clearTimeout(timer); resolve() } }) })
       if (alive) { error.value = result.error || ''; notice.value = result.status === 'paused' ? 'Queue paused. Review completed scans or continue when ready.' : result.status === 'stopped' ? 'Queue stopped. No remaining photos were sent. Resolve the issue before continuing.' : 'Recognition finished. Review each match before adding cards.' }
     } finally { if (alive) running.value = false }
   }
-  function skip(item: any) { if (!locked.value) { update(item, { skipped: !item.skipped }) } }
+  function skip(item: any) { if (!restoring.value && !item.analysing && !['queued', 'processing'].includes(item.receipt?.status)) { update(item, { skipped: !item.skipped }) } }
   function clear() {
     if (locked.value) return
     items.value = []; error.value = ''; notice.value = 'Queue cleared. Saved scan receipts and collection additions are unchanged.'; persist()

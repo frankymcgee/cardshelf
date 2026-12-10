@@ -1,55 +1,87 @@
-# Card photo scanning (v0.59.0)
+# Card photo scanning (v0.68.0)
 
-CardShelf can send one card-front photo to the OpenAI API, read visible identifying
-text, and suggest matching records from the imported catalogue. English and
-Japanese Pokémon cards are supported. The user chooses the catalogue card,
-printing/finish, condition and number of copies before any inventory changes.
+CardShelf reads printed identifiers on the device first, then matches them against
+its imported catalogue. If local reading cannot find a match and cloud recognition
+is available, the prepared photo goes through the configured OpenAI connection.
+English and Japanese Pokémon cards are supported. Every addition still requires
+the user to choose the catalogue card, exact printing/finish, condition and copies.
+
 An optional Collection or Tracking binder pocket can be empty or already show that
 printing. Choose the binder once to keep using it while scanning further cards.
-Tracking placement also marks the chosen checklist pocket collected.
+Tracking placement also marks the chosen checklist pocket collected. PSA slabs
+have their own [ownership workflow](SLAB_OWNERSHIP.md) at `/slabs`; they do not use
+raw-card condition or quantity records.
 
-## Enable after upgrading
+## Upgrade and start scanning
 
-1. Run the normal upgrade procedure, including migrations `020_card_scanning.sql`
-   `021_card_scanning_settings.sql` and `023_scan_tier_limits.sql`. New installations start disabled, with a
-   zero budget and no credential. Existing installations keep their connection,
-   budget, model, prompt and request defaults when migration 021 is applied.
-2. Preserve the existing `CARDSHELF_INTEGRATION_KEY`. If none exists, use
+1. Run the normal dependency install, build and database migration procedure.
+   Migration `049_local_scan_queue.sql` adds queued receipts and recognition timing;
+   `050_slab_ownership.sql` adds individual slab holdings. Earlier migrations still
+   run in their normal order. Existing OpenAI settings are preserved.
+2. Import the Pokémon sets that members need, then open **Collection → Scan a card**.
+   Select **English** or **Japanese**, take a clear upright photo, and choose
+   **Find this card**. Local recognition requires collection/game access but does
+   not require an OpenAI key, shared budget or unused AI allowance.
+3. Review the suggested card and printing before confirming. Try an addition and
+   Undo, including any intended binder placement, before scanning a large batch.
+
+`npm install`/`npm ci` and `npm run build` prepare the OCR assets automatically.
+`scripts/prepare-ocr-assets.mjs` copies the pinned worker, WebAssembly cores and
+English/Japanese language data from installed packages into `/ocr/v1/` for the
+built application. The files are served by CardShelf; no third-party CDN, separate
+recognition service, GPU, host setting or additional credential is needed.
+
+The scanner warms one reusable OCR worker when its screen opens. The first visit,
+a cleared browser cache or a change to Japanese can require language/model files
+to load. Browser support, device speed, reflections and small text affect results.
+No fixed speed improvement or physical-device benchmark is claimed. Installing the
+PWA on the home screen still uses the browser implementation, not native iOS or
+Android scanning frameworks.
+
+The text/barcode computation happens on the device once its required files are
+loaded. Catalogue matching and ownership saves still need CardShelf's server.
+This release does not add an offline catalogue or an offline ownership-save queue.
+
+### Optional OpenAI fallback
+
+New installations start with cloud recognition disabled, a zero budget and no
+credential. To make fallback available:
+
+1. Preserve the existing `CARDSHELF_INTEGRATION_KEY`. If none exists, use
    `sh scripts/configure-integrations.sh`, retain a secure backup of `.env`, and
    recreate the application container with that environment. Do not replace a key
    already used by another integration.
-3. Open **More → Administration → Card scanning** as an administrator. Add an OpenAI project API key
-   with Responses API access, set a monthly USD budget and per-tier member allowances,
-   enable scanning, and confirm with the current administrator password.
-4. Import the Pokémon sets that members need, then open **Collection → Scan a card**.
-   Test representative English/Japanese cards, reprints, foil finishes, and difficult
-   lighting. Check the exact printing before confirming. Try one addition and Undo
-   before wider use.
+2. Open **More → Administration → Card scanning** as an administrator. Add an OpenAI
+   project API key with Responses API access, set a monthly USD budget and per-tier
+   AI allowances, enable cloud recognition, and confirm with the current password.
+3. Test representative English/Japanese cards, reprints, foil finishes and difficult
+   lighting. Check the catalogue match and exact printing before confirming.
 
-The API is billed separately from a ChatGPT subscription. No GPU or additional
-application service is required. The API key is encrypted with AES-256-GCM, never
-returned to the browser, and sent only to `https://api.openai.com/v1/responses`.
-Use a dedicated project/key for this feature to make provider invoice comparison
-clear. HTTPS should already be configured for the site and mobile camera uploads.
+The OpenAI API is billed separately from a ChatGPT subscription. The API key is
+encrypted with AES-256-GCM, never returned to the browser, and sent only to
+`https://api.openai.com/v1/responses`. Use a dedicated project/key for invoice
+comparison. HTTPS should already be configured for the site and mobile uploads.
 
 ## Membership allowances
 
-Set each tier's monthly allowance in **Monthly scans by membership tier**.
-The Plus row also covers Stripe products named Collector Pro. Complimentary
-covers administrators and protected tester grants. `0` means unlimited scans per
-member; a zero shared USD budget still stops scanning.
+Set each tier's AI allowance in **Monthly scans by membership tier**. The Plus row
+also covers Stripe products named Collector Pro. Complimentary covers
+administrators and protected tester grants. `0` means unlimited AI scans per
+member; a zero shared USD budget still prevents cloud dispatch. Local recognition
+and catalogue matching consume neither that allowance nor the shared AI budget.
 
 Limits do not grant new permissions. Free remains catalogue-only and Collector
-cannot scan when collection access is excluded by tier enforcement. The public
-pricing table reflects these restrictions. Protected testers retain their access
-and use the Complimentary allowance.
+cannot scan when collection access is excluded by tier enforcement. Protected
+testers retain their access and use the Complimentary AI allowance. Local scanning
+continues to enforce the same collection and Pokémon game access.
 
-Migration 023 copies the previous global allowance into every tier. Current-month
-receipts are retained, so upgrading, downgrading or changing limits does not reset
-usage. UTC calendar-month boundaries reset the allowance, independently of Stripe
-billing cycles. All analysis attempts count, including failures; a receipt retry,
-confirmation or Undo does not count again. Old settings clients may preserve but
-cannot change the retired global cap; reload to use the new tier inputs.
+UTC calendar-month boundaries reset AI usage, independently of Stripe billing
+cycles. Changing tiers or limits does not reset usage. Accepted cloud requests
+reserve one allowance while queued; requests cancelled or expired before starting
+release it. Once processing begins, failed attempts still count. A receipt retry,
+confirmation or Undo does not count again. Local receipts are excluded from AI
+allowances and administrator cost/model reports. Old settings clients may preserve
+but cannot change the retired global cap; reload to use the tier inputs.
 
 ## Model, reasoning and prompt controls
 
@@ -92,24 +124,27 @@ scan requests cannot override any provider controls.
 An unsupported model/parameter combination returns a generic configuration error;
 it does not retry with another model. Test a representative card after saving.
 
-## Automatic binder placement
-
-### Batch scanning
+## Batch scanning
 
 Open **Collection → Scan a card → Scan a batch**, or use `/scan?mode=batch`.
 A binder chosen before switching modes stays selected. Choose multiple files or
-use **Take another card photo** to add phone photos one at a time. This release
-accepts up to 20 separate one-card images, not one photo of an entire binder page.
-English/Japanese Pokémon support and the existing recognition model are unchanged.
+use **Take another card photo** to add phone photos one at a time. A batch accepts
+up to 20 separate one-card images, not one photo of an entire binder page.
+Choose the card language before starting the queue.
 
-Review the queue, then select **Analyse queued photos**. There is no additional
-OpenAI confirmation checkbox in either scanning mode. Each new analysis consumes one member scan, including failed recognition;
-`0` remains unlimited, while the shared USD budget still applies. Access is checked
-before every upload and admission remains enforced by the server. Analysis is
-sequential. **Pause after this photo** finishes/checks the current request and does
-not send the next. Limits, busy responses, network uncertainty and failed recognition
-stop the queue; continuing requires another explicit action. **Refresh scan access**
-checks settings/allowances without losing photos. Recognition never adds inventory.
+Review the queue, then select **Analyse queued photos**. Each photo tries local
+recognition first. A local match does not use an AI scan; an available cloud
+fallback uses the shared queue and existing spending controls. Access is checked
+before every photo and server admission remains authoritative. There is no
+additional external-processing checkbox.
+
+Recognition within one batch remains sequential, but completed results are
+reviewable immediately. You can confirm a ready card or capture more photos while
+later photos continue processing. **Pause after this photo** finishes/checks the
+current request and sends no next photo until resumed. Full queues, exhausted AI
+allowances, network uncertainty and failed recognition stop the batch for review.
+**Refresh scan access** checks settings without discarding photos. Recognition
+never adds inventory.
 
 Select **Review photo** for a result. Confirm its catalogue match, exact printing,
 condition, quantity and binder pocket, then save. **Next card to review** reloads
@@ -133,7 +168,7 @@ it never receives a replacement ID automatically. Closing the tab can remove its
 session metadata; saved receipts remain private on the server. If browser storage
 is blocked, the queue warns that same-tab recovery is unavailable.
 
-### Placement for either scanning mode
+## Automatic binder placement
 
 Choose **Add scanned cards to** before taking the first photo, or **Add to a binder**
 when reviewing a recognised card. Both Pokémon Collection and Tracking binders
@@ -164,7 +199,9 @@ collected stays collected. Later edits to a pocket/checklist changed by the scan
 prevent Undo from overwriting those changes.
 
 **Scan another card** retains the binder, returns to automatic placement and reloads
-its current pockets. The URL also retains the binder across page reloads. The server
+its current pockets. **Add another copy** starts another review of the same card
+without a new photograph or AI call; confirm its printing, condition and quantity
+before saving. The URL also retains the binder across page reloads. The server
 checks binder ownership, game, membership, revision and available pockets again
 under the collection lock before saving. Retrying an automatic confirmation uses
 the original receipt and cannot pick another pocket or add copies again.
@@ -172,11 +209,19 @@ the original receipt and cannot pick another pocket or add copies again.
 ## Set identifiers and prices
 
 Keep the card upright, with all four corners visible and the bottom-left set code,
-collector number and printed total sharp. The recogniser receives the full image
-and a separate crop of the lower 40% of that image. The crop covers both sides of
-the lower edge for older layouts and is explicitly identified as the same card.
-Saved administrator prompts are preserved; fixed recognition instructions emphasise
-the printed identifiers for both default and custom prompts.
+collector number and printed total sharp. Local OCR reads a crop of the lower 40%
+of the photo, with a card-name crop when additional evidence is needed. Conflicting
+numbers, low-confidence text and absent identifiers may require fallback or a
+manual catalogue search. Printed text supplies search hints, never database IDs.
+
+An owned generated binder can narrow the search when it was created from exactly
+one set and its current slots do not contain another set. A partly filled manual
+binder is not treated as evidence of a single-set destination.
+
+Cloud fallback receives the full prepared image and a lower-edge crop in one
+request. The crop covers both sides for older layouts and is identified as the
+same card. Saved administrator prompts are preserved; fixed instructions emphasise
+printed identifiers for both default and custom prompts.
 
 Matches show the set / collection name, collector number / official denominator,
 language, any saved printed set codes and the catalogue's cached starting price.
@@ -193,42 +238,53 @@ sets without those codes can still match by printed number and official total;
 a normal set re-import supplies any available codes. No code is guessed from the
 artwork or card name, and ambiguous matches still require review.
 
-## Flow and limits
+## Flow, queue and limits
 
 - The camera/file input accepts JPEG, PNG or WebP. The browser resizes to at most
   1600 pixels per side; source files are limited to 12 MB. HEIC must be converted
   to a supported format. No continuous video is captured.
-- The server accepts at most 4 MB of decoded image data and 16 megapixels, validates
-  image bytes, rotates/resizes and re-encodes to JPEG without metadata. One analysis
-  runs at a time across the installation; a busy response can be retried.
-- Recognition uses the saved model, extraction prompt and request limits with a
-  strict JSON schema, the full photo plus a lower-edge close-up of the same card,
-  and no tools. The close-up is always high detail; the full photo follows the
-  saved image-detail setting. Bottom-left printed identifiers are prioritised;
-  older bottom-right layouts remain visible. Both views share one request and
-  one scan allowance, with actual token usage accounted as before. Only printed observations become
-  matching hints. The model
-  cannot choose database IDs, add inventory, make network/tool calls, or grade cards.
-- Catalogue matches show supporting details rather than a fabricated probability.
-  Reprints and number/name collisions remain possible. Missing sets can be imported
-  separately; manual catalogue search is available on the review screen.
-- The same scan request ID and image return the same receipt without another
-  provider call. Confirmation is also idempotent. A conflicting quantity, inventory
-  revision, binder revision or occupied pocket is rejected transactionally.
-- Every confirmed addition increases the requested condition's quantity. Existing
-  notes and wishlist flags are preserved. The binder is a layout, not physical-copy
-  allocation. Undo restores the prior quantity, removes a newly created pocket or
-  restores a checklist mark changed by this scan, provided relevant ownership and
-  binder revisions have not changed.
-- Receipt history allows resuming after a lost connection or page reload. A scan
-  is marked interrupted after its saved timeout plus 75 seconds of processing
-  grace (two minutes with the default timeout). Undo remains available after
-  membership loss; new analysis/additions require collection access for Pokémon.
+- Local OCR and barcode decoding run in the browser. A successful local lookup
+  sends only bounded identifying text, an optional destination binder ID and a
+  request ID to CardShelf. Its ready receipt has provider `local` and zero AI cost.
+- Cloud upload accepts at most 4 MB of decoded image data and 16 megapixels. The
+  server validates, rotates/resizes and re-encodes JPEG without metadata. It
+  reserves cost and returns a `queued` receipt before recognition finishes.
+- The shared queue admits at most twelve queued/processing photos, with at most
+  four per user. At most two analyses run across the installation and at most one
+  per user. Database locking coordinates these limits across app processes. An
+  idle user's queued request can run while another user's earlier request waits
+  behind that user's active analysis.
+- Queued photos remain in temporary process memory. A request that cannot start
+  within 120 seconds becomes failed and releases its unused cost and allowance.
+  A server restart does not persist or re-upload its photo; polling or subsequent
+  admission expires its receipt safely. Reselect the photo as a new scan or use
+  manual search. Request replay never starts another provider call.
+- Membership and administrator enablement are checked again before dispatch.
+  Cancelled queued requests release their unused reservation. Once processing has
+  started, the saved provider timeout plus 75 seconds of grace determines an
+  interrupted receipt; uncertain provider costs remain reserved.
+- Cloud recognition uses the saved model, prompt and request limits with a strict
+  JSON schema and no tools. Both image views share one request and allowance. The
+  lower-edge close-up is high detail; the full photo follows the saved detail
+  setting. The model cannot choose database IDs, add inventory or grade cards.
+- Catalogue candidates show supporting details rather than a fabricated
+  probability. Reprints, number collisions and finish ambiguity still require
+  review. Missing sets can be imported separately; manual search remains available.
+- A request ID is bound to its source and input. Replaying the same local
+  observation or cloud photo returns the existing receipt. A failed local lookup
+  creates no receipt, so the same ID can be used for its first cloud fallback.
+- Confirmation is idempotent and transactional. Every addition increases the
+  selected raw condition's quantity and preserves notes/wishlist. Binder layouts
+  are not physical-copy allocation. Undo restores the prior quantity and any
+  pocket/checklist change if the relevant revisions have not since changed.
+- Recent receipts support recovery after a lost connection. Existing ownership
+  can be read and safe additions undone after membership loss; new recognition and
+  additions require the relevant collection/game access.
 
-## Budgets and later GPU comparison
+## AI budgets and timing
 
 Budget enforcement happens in CardShelf before dispatch, under a database lock.
-Each request reserves an estimated maximum using its saved input token reservation
+Each accepted cloud request reserves an estimated maximum using its saved input token reservation
 plus the output cap. At the initial limits and rates ($0.40 / million input
 and $1.60 / million output tokens), the reservation is **$0.007783**. This is a
 reservation, not a prediction of typical scan cost.
@@ -236,8 +292,9 @@ reservation, not a prediction of typical scan cost.
 Valid reported usage replaces the reservation with rounded-up microdollar cost.
 Cached-input discounts are ignored conservatively. A provider timeout or response
 without valid usage keeps the reservation, since the upstream request may have been
-charged. A local image rejection releases its money reservation. All accepted scan
-attempts still count toward the member allowance. Confirmation and Undo cost no
+charged. A server-side image rejection releases its money reservation but counts
+as a started AI attempt. Queue cancellation or expiry before dispatch releases both
+cost and allowance. Local OCR matching uses neither. Confirmation and Undo make no
 additional API call. Limits reset by UTC calendar month; decreasing limits mid-month
 does not remove existing usage. Deleted accounts retain anonymous cost records so
 account deletion cannot reset the shared budget.
@@ -255,56 +312,66 @@ invoice is authoritative. Positive rates from $0.000001 to $1,000 per million to
 are accepted to support different models; accurate pricing is the administrator's
 responsibility.
 
-Compare observed monthly API cost and scan volume against the **incremental** cost
-of GPU hosting, operational work and recognition quality on a representative card
-sample. Confirmation counts are not accuracy measurements. A local provider can
-replace `lib/card-scan-provider.mjs` behind its observations/usage contract while
-retaining catalogue resolution, confirmation and inventory transactions. Its
-configuration, resource limits and cost accounting need their own implementation;
-there is no local/GPU provider selector in this release.
+Receipts expose the recognition source, local duration when supplied by the
+browser, cloud start time and processing duration. Local timing is informational
+client-reported data; it is not a billing input or a recognition-confidence score.
+AI administration averages exclude local matches and queued jobs that never
+started. Queue wait is separate from the processing timeout. Compare complete
+capture-to-review times on representative devices and cards before making
+performance claims; confirmation counts do not measure recognition accuracy.
 
 ## Photo and credential handling
 
-Selecting **Find this card** or **Analyse queued photos** starts external recognition
-without a separate checkbox. Photos and their lower-edge crops stay in browser and
-server request memory and are not written to CardShelf's database, disk, audit log
-or catalogue. Receipts retain a SHA-256 image digest for retry detection, extracted
-identifying text, candidate IDs, usage and confirmed addition details. Treat
-backups as private collection data. Reverse proxies should not log request bodies.
+Selecting **Find this card** or **Analyse queued photos** starts local reading.
+Only a needed, available cloud fallback sends the photo externally. Slab entry has
+an explicit optional **Use photo recognition** action. Local computation does not
+upload photos to Tesseract.js, ZXing or a model CDN; their required assets are
+served by CardShelf.
 
-Requests use `store: false`. This prevents stored Responses application state; it
-is not Zero Data Retention. OpenAI's standard abuse-monitoring retention can still
-apply (normally up to 30 days), subject to the project's data controls. The photo
-leaves your infrastructure; this mode does not satisfy an all-internal workflow.
+Photos and cloud lower-edge crops stay in browser and temporary server memory.
+They are not written to CardShelf's database, disk, audit log or catalogue. Cloud
+receipts retain an image digest; local receipts retain a digest of their validated
+observation/context. Receipts retain identifying text, candidate IDs, timings,
+usage and confirmed addition details. Treat backups as private collection data.
+Reverse proxies should not log request bodies.
 
-Official references, checked 2026-09-23:
+OpenAI requests use `store: false`; this disables stored Responses application
+state but is not a Zero Data Retention guarantee. The provider's applicable data
+controls still govern photos sent for cloud fallback. A local match avoids that
+external photo request entirely.
 
-- [Image inputs](https://developers.openai.com/api/docs/guides/images-vision)
+Official implementation references:
+
+- [Tesseract.js browser OCR](https://github.com/naptha/tesseract.js)
+- [Tesseract.js performance guidance](https://github.com/naptha/tesseract.js/blob/master/docs/performance.md)
+- [ZXing browser barcode reader](https://github.com/zxing-js/browser)
+- [OpenAI image inputs](https://developers.openai.com/api/docs/guides/images-vision)
 - [Structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs)
-- [GPT-4.1 mini model and pricing](https://developers.openai.com/api/docs/models/gpt-4.1-mini)
-- [Reasoning parameters and output allowances](https://developers.openai.com/api/docs/guides/reasoning)
-- [Reported output token usage](https://developers.openai.com/api/docs/guides/token-counting)
+- [GPT-4.1 mini model](https://developers.openai.com/api/docs/models/gpt-4.1-mini)
+- [Reasoning parameters](https://developers.openai.com/api/docs/guides/reasoning)
 - [API data controls](https://platform.openai.com/docs/guides/your-data)
 
 ## Validation
 
-`npm test` includes recognition contract, input, matching, image and credential
-checks with synthetic data. `npm run test:integration` includes the production HTTP
-routes and real PostgreSQL transactions for admission, quotas, concurrent requests,
-replays, settings persistence, configuration/price snapshots during edits, longer
-timeouts, automatic/manual binder placement, prepared Tracking marks, full-binder
-conflicts, Undo, membership and secret redaction; recognition is
-injected inside the test process and never contacts OpenAI. There are no public
-mock/provider override parameters. `npm run test:scanning-ui` exercises the built
-scan/admin screens in Chromium at desktop and phone sizes with synthetic API
-fixtures. Live OpenAI quality, provider billing and physical mobile camera capture
-require deployment acceptance with your own API key and representative cards.
+The test suite contains the following coverage; this list describes test scope,
+not a claim that physical-device or live-provider acceptance has been completed.
 
-`npm run test:scan-batch-ui` adds desktop/phone light/dark queue checks, duplicates,
-pause/resume, lost responses, quotas, reload recovery, explicit finish selection,
-Tracking marks/Undo and full-binder protection. A real browser/database test restores
-synthetic receipts and saves two reviewed additions once each without contacting
-OpenAI. Unit tests cover sequential dispatch, strict private snapshots and recovery;
-the integration suite runs the queue with real quota admission and scan transactions
-while injecting recognition in process. No migration, secret or host configuration
-change is needed for v0.42.0.
+- `npm test`: recognition contracts, local text/barcode parsing, contradictory
+  identifiers, local-to-cloud fallback/recovery, private batch snapshots, candidate
+  matching, image preparation, settings, allowances and credential handling.
+- `npm run test:integration`: production HTTP routes and real PostgreSQL
+  transactions for local matching without AI, permissions, single/mixed-set binder
+  context, queue capacity/fairness, replay, refunds, account deletion, spending
+  controls, provider configuration snapshots, explicit additions and guarded Undo.
+  Provider behaviour is injected in process or invalid image bytes are rejected
+  before dispatch; no public mock/provider override is added.
+- `npm run test:scanning-ui` and `npm run test:scan-batch-ui`: built scanner/admin
+  screens, desktop/phone layouts, local source labels, queued receipts, review and
+  capture while processing, duplicates, pause/resume, network recovery, printing
+  selection, binder revisions and checklist marks.
+- Slab parser, API and browser coverage is described in
+  [Slab ownership](SLAB_OWNERSHIP.md).
+
+Physical mobile camera/OCR performance, glare, first-model loading and live OpenAI
+quality/billing require deployment acceptance with representative cards and any
+configured provider account. No physical-device speed benchmark is included.

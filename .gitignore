@@ -15,3 +15,6 @@ test-results/
 
 # Private files retained only until old mail data is explicitly purged.
 deploy/postal/
+
+# Generated from locked local-recognition packages during install/build.
+public/ocr/
