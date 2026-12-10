@@ -1,3 +1,11 @@
+## 0.67.0 — 2026-12-10
+
+- Add Top Pulls for imported Pokémon sets, with price-ranked confirmed regular printings, exact-finish ownership/wishlist filters, pagination and visible distribution/price coverage. Keep unpriced eligible cards browsable and exclude promos, product exclusives and unconfirmed distribution from pull rankings.
+- Add a compact Raw / PSA 8 / PSA 9 / PSA 10 comparison for the chosen printing in private and public card prices. Preserve source, freshness, approximation and currency information for existing raw estimates.
+- Leave all PSA values explicitly unavailable while a suitable free graded source is deferred. No paid API, credentials, synthetic prices or grading multipliers are introduced; current collection valuations and price histories keep their existing basis.
+- Reuse the current price cache and printing confirmations, preserve membership/privacy checks, and add API and mobile/desktop regression coverage. No database migration is required.
+- Update the build-only `cross-spawn` lockfile entry to the compatible 7.1.2 release so the existing critical dependency audit passes.
+
 ## 0.66.1 — 2026-11-08
 
 - Retire generated Normal placeholders when card-specific Holo evidence exists without Normal evidence, fixing extra EX printing choices. Preserve genuine sourced Normal versions and administrator overrides.

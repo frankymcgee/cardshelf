@@ -1,6 +1,6 @@
 {
   "name": "cardshelf",
-  "version": "0.66.1",
+  "version": "0.67.0",
   "private": true,
   "type": "module",
   "description": "A standalone, self-hosted card collection and binder planner.",
@@ -38,7 +38,8 @@
     "test:push-ui": "playwright test --config tests/browser/push.config.mjs",
     "test:card-images-ui": "playwright test --config=tests/browser/card-images.config.mjs",
     "test:binder-cover-ui": "playwright test --config=tests/browser/binder-cover.config.mjs",
-    "test:security-ui": "playwright test --config=tests/browser/account-security.config.mjs"
+    "test:security-ui": "playwright test --config=tests/browser/account-security.config.mjs",
+    "test:top-pulls-ui": "playwright test --config=tests/browser/top-pulls.config.mjs"
   },
   "dependencies": {
     "@simplewebauthn/browser": "14.0.0",

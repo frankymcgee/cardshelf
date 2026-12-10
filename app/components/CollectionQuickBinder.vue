@@ -98,7 +98,7 @@ async function mark(collected: boolean) {
         <p v-else class="data-note">This printing has detailed or multiple copies. Manage quantities below rather than removing them with one tap.</p>
         <button class="text-button" :disabled="saving" @click="inspect">View card & ownership</button>
         <p class="data-note">New quick-added copies use condition Unknown. Removing a quick-added copy updates all collection-backed binders; it does not remove this pocket.</p>
-        <UiDisclosure title="Market prices & history"><CardPrices :card-id="selected.card_id" /></UiDisclosure>
+        <UiDisclosure title="Market prices & history"><CardPrices :card-id="selected.card_id" :printing-id="selected.printing_id" /></UiDisclosure>
       </template>
     </AppModal>
   </section>

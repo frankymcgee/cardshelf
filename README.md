@@ -1,8 +1,20 @@
-# CardShelf 0.66.1
+# CardShelf 0.67.0
 
 Independent, self-hosted card collection software. Public product pages lead into a
 private collector workspace with card catalogues, collection records, set/series
 binders, quick tracking, artwork effects, binder themes and a member marketplace.
+
+## Top Pulls and PSA comparisons
+
+Open **Collection → Top Pulls** to rank confirmed regular Pokémon set printings
+by available raw market prices. Filter by owned, missing or wishlisted printings;
+open a result with its exact finish selected. Coverage distinguishes unpriced,
+unconfirmed, promotional and product-exclusive printings.
+
+Card prices now compare **Raw / PSA 8 / PSA 9 / PSA 10** for the chosen printing.
+Raw values use the existing free feed. PSA values explicitly remain unavailable
+until a suitable source is connected; this release adds no paid API or guessed
+graded prices. See [Top Pulls and PSA comparisons](docs/TOP_PULLS.md).
 
 ## TCGdex market pricing
 

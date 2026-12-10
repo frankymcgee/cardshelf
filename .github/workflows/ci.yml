@@ -70,6 +70,7 @@ jobs:
           fi
           npx playwright install --with-deps chromium webkit
       - run: npm run test:collection-ui
+      - run: npm run test:top-pulls-ui
       - run: npm run test:security-ui
       - run: npm run test:release-ui
       - run: npm run test:scan-batch-ui
@@ -102,6 +103,7 @@ jobs:
             test-results/scan-batch
             test-results/value-history
             test-results/collection-ui
+            test-results/top-pulls
             test-results/variant-effects
             test-results/push
             test-results/card-images
