@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { tcgplayerMetricLabel, tcgplayerProductUrl, cardmarketHighlights, cardmarketMetricLabel, cardmarketGroupLabel, priceAvailabilityMessage, missingPrintingMessage } from '../../shared/price-display.mjs';
 import type { DisplayQuote } from '../../shared/price-display.mjs';
-interface PrintingPrice { id: string; key: string; label: string; source: string; price: DisplayQuote | null; estimate?: DisplayQuote | null }
+interface PrintingPrice { id: string; key: string; label: string; source: string; price: DisplayQuote | null; estimate?: DisplayQuote | null; comparison?: {raw: DisplayQuote | null; graded: {grader: string; grade: number; status: string; quote: DisplayQuote | null}[]} }
 interface PricesResponse {
   game?: string; enabled: boolean; fetched_at: string | null; attempted_at: string | null; last_error: string;
   printings: PrintingPrice[]; references: DisplayQuote[]; history: DisplayQuote[]; market_metrics?: DisplayQuote[]; providers?: Record<string, {state: string;checked_at: string;received_at: string|null;source_updated_at:string|null}>;
 }
-const props = defineProps<{ cardId: string }>();
+const props = defineProps<{ cardId: string; printingId?: string }>();
 const api = useApi(), notice = useNotice();
 const data = ref<PricesResponse | null>(null), error = ref(''), busy = ref(false), waiting = ref(false);
 let sequence = 0, timer: ReturnType<typeof setTimeout> | undefined, alive = true;
@@ -16,6 +16,7 @@ const feedPartial = computed(() => Object.values(data.value?.providers || {}).so
 const feedState = (state: string) => ({available: 'Prices returned', partial: 'Some older observations retained', missing: 'No usable prices returned', older: 'Previous observations retained'} as Record<string, string>)[state] || 'Not checked'
 const highlights = computed(() => cardmarketHighlights(data.value?.references || []));
 const additionalGame = computed(() => !!data.value?.game && data.value.game !== 'pokemon');
+const selectedPrinting = computed(() => props.printingId ? data.value?.printings.find(printing => printing.id === props.printingId) : data.value?.printings[0]);
 const availability = computed(() => !data.value ? '' : additionalGame.value && data.value.references.length ? 'Available provider references are shown below. Edition, condition and realised sale values are not confirmed.' : priceAvailabilityMessage(data.value));
 const date = (value: string | null | undefined) => value ? new Date(value).toLocaleString() : 'Not supplied';
 async function load() {
@@ -55,6 +56,7 @@ async function refresh() {
     <div class="section-heading"><h3>Market prices</h3><button class="text-button" :disabled="busy || waiting || data?.enabled === false" @click="refresh">{{ waiting ? 'Price check queued…' : 'Check prices' }}</button></div>
     <p v-if="error" class="alert warning" role="alert">{{ error }}</p>
     <template v-if="data">
+      <CardValueComparison v-if="selectedPrinting" :printing="selectedPrinting" />
       <p class="muted small">Last successful check: {{ date(data.fetched_at) }}</p>
       <p v-if="data.enabled === false" class="muted small">Automatic pricing is disabled. Previously cached observations may still be shown.</p>
       <p v-if="data.last_error" class="alert warning">Latest refresh failed. Last-known reference approximations remain visible and may contribute to estimated totals; failed matched quotes are excluded. {{ data.last_error }}</p>

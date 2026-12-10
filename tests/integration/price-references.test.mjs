@@ -19,12 +19,31 @@ await test('free-feed price references, alias matching and preserved valuation b
   const cookie='cardshelf_session='+token;
   const savedRates=await sql`SELECT * FROM price_fx_rates`;
   const rateDate=date.slice(0,10);
+  function assertComparison(data) {
+    for(const printing of data.printings) {
+      assert.deepEqual(printing.comparison.raw,printing.estimate,'Raw comparison must preserve the existing estimate, including source, age, approximation and FX.');
+      assert.deepEqual(printing.comparison.graded,[8,9,10].map(grade=>({
+        grader:'PSA',grade,status:'unavailable',reason:'source_unavailable',quote:null,history:[]
+      })),'No graded source means no synthetic PSA prices or history.');
+    }
+  }
   async function prices(authenticated=true) {
     const response=await fetch(url+'/api/cards/'+encodeURIComponent(cardId)+'/prices',{
       redirect:'manual',headers:authenticated?{Cookie:cookie}:{}
     });
     assert.match(response.headers.get('content-type')||'',/application\/json/);
-    return {status:response.status,data:await response.json()};
+    const data=await response.json();
+    if(response.status===200)assertComparison(data);
+    return {status:response.status,data};
+  }
+  async function assertPublicComparison(privateData) {
+    const response=await fetch(url+'/api/public/catalogue/cards/'+encodeURIComponent(cardId)+'/prices',{redirect:'manual'});
+    assert.equal(response.status,200);
+    assert.match(response.headers.get('content-type')||'',/application\/json/);
+    const data=await response.json();assertComparison(data);
+    assert.deepEqual(data.printings,privateData.printings,'Public and private comparisons must use the same existing raw estimates.');
+    assert.deepEqual(data.history,privateData.history,'Comparison availability must not create or replace price history.');
+    if(privateData.last_error)assert.equal(data.last_error,'The latest source refresh failed. Last-known values may be shown.');
   }
   try {
     for(const [currency,rate] of [['EUR',1.7],['USD',1.5]]) await sql`INSERT INTO price_fx_rates(currency,aud_rate,rate_date)
@@ -42,6 +61,8 @@ await test('free-feed price references, alias matching and preserved valuation b
       const response=await prices();assert.equal(response.status,200);
       assert.equal(response.data.fetched_at,null);
       assert.match(priceAvailabilityMessage(response.data),/not been checked yet/);
+      assert.ok(response.data.printings.every(p=>p.comparison.raw===null));
+      await assertPublicComparison(response.data);
     });
     await t.test('legacy trend-only cache contributes a labelled approximation without a refresh',async()=>{
       const legacy=[{source:'Cardmarket',variant:'card-reference',currency:'EUR',metric:'trend',amount:5,source_updated_at:date}];
@@ -51,6 +72,7 @@ await test('free-feed price references, alias matching and preserved valuation b
       assert.match(priceAvailabilityMessage(data),/Cardmarket reference prices are available/);
       const summary=await priceSummary(userId);assert.equal(summary.valuation.aud_total,17);assert.equal(summary.valuation.approximate_quantity,2);
       assert.equal(summary.valuation.matched_quantity,0);assert.equal(data.printings.find(p=>p.key==='holo').estimate.approximate,true);
+      await assertPublicComparison(data);
     });
     await t.test('average-only values survive persistence and retain their history metric',async()=>{
       await storePricing(cardId,{cardmarket:{unit:'EUR',updated:date,avg30:4,'avg7-holo':7}});
@@ -70,6 +92,9 @@ await test('free-feed price references, alias matching and preserved valuation b
       assert.equal(data.printings.find(p=>p.key==='firstEdition').price,null);
       assert.equal(data.printings.find(p=>p.key==='manual-special').price,null);
       assert.equal(cardmarketHighlights(data.references)[0].amount,100);
+      assert.equal(data.printings.find(p=>p.key==='holo').comparison.raw.approximate,false);
+      assert.equal(data.printings.find(p=>p.key==='holo').comparison.raw.aud,15);
+      await assertPublicComparison(data);
     });
     await t.test('failed refresh retains labelled Cardmarket approximations instead of counting failed exact quotes',async()=>{
       await priceFailure(cardId,new Error('Synthetic provider outage'));
@@ -77,6 +102,8 @@ await test('free-feed price references, alias matching and preserved valuation b
       assert.equal(cardmarketHighlights(data.references)[0].fetch_error,true);
       const summary=await priceSummary(userId);assert.equal(summary.valuation.aud_total,340);assert.equal(summary.valuation.failed_reference_quantity,2);
       assert.equal(summary.valuation.matched_quantity,0);assert.equal(summary.valuation.approximate_quantity,2);
+      assert.ok(data.printings.every(p=>p.comparison.raw.fetch_error&&p.comparison.raw.approximate));
+      await assertPublicComparison(data);
     });
     await t.test('empty pricing retains dated unavailable observations without changing ownership',async()=>{
       await storePricing(cardId,{});
@@ -84,6 +111,14 @@ await test('free-feed price references, alias matching and preserved valuation b
       assert.ok(data.printings.filter(p=>p.price).every(p=>p.price.retained && p.price.fetch_error));
       assert.equal(data.providers.TCGplayer.state,'missing');assert.equal(data.providers.Cardmarket.state,'missing');
       assert.equal((await sql`SELECT quantity FROM collection_entries WHERE user_id=${userId} AND printing_id=${holo.id}`)[0].quantity,2);
+    });
+    await t.test('comparison preserves stale flags and original currency when FX is missing',async()=>{
+      await sql`DELETE FROM price_fx_rates`;
+      await sql`UPDATE card_price_cache SET fetched_at=now()-interval '5 days' WHERE card_id=${cardId}`;
+      const {data}=await prices();
+      assert.ok(data.printings.every(p=>p.comparison.raw.stale&&p.comparison.raw.currency==='EUR'&&p.comparison.raw.aud===null&&p.comparison.raw.fx_rate===null));
+      assert.equal((await priceSummary(userId)).valuation.fx_missing_quantity,2);
+      await assertPublicComparison(data);
     });
   } finally {
     try {
