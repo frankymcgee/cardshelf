@@ -64,9 +64,9 @@ test('quick tracking shows ownership beside the number and the market price belo
   });
   await page.goto('/binders/' + binderId);
   const cards = page.locator('.quick-card:not(.empty)');
-  await expect(cards.nth(0).locator('small')).toHaveText(['#001 · 0 Owned', '$12.50 AUD']);
-  await expect(cards.nth(1).locator('small')).toHaveText(['#002 · 1 Owned', '≈ $12.50 AUD']);
-  await expect(cards.nth(2).locator('small')).toHaveText(['#003 · 2 Owned', 'No price']);
+  await expect(cards.nth(0).locator(':scope > small')).toHaveText(['#001 · 0 Owned', '$12.50 AUD']);
+  await expect(cards.nth(1).locator(':scope > small')).toHaveText(['#002 · 1 Owned', '≈ $12.50 AUD']);
+  await expect(cards.nth(2).locator(':scope > small')).toHaveText(['#003 · 2 Owned', 'No price']);
 });
 
 for (const theme of ['light', 'dark']) {
