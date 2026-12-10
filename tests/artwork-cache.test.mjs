@@ -59,6 +59,18 @@ test('opaque provider errors are never cached; only a matching client confirms a
   await w.decoded(external(2));assert.equal(w.stores.get(ART).size,1);
   assert.equal((await w.image(external(2))).response.type,'opaque');assert.equal(w.network.length,2);
 });
+test('opaque artwork can fill an 18-pocket spread and survive a revisit',async()=>{
+  const w=worker();
+  const urls=Array.from({length:18},(_,i)=>external(i+1));
+  for(const url of urls) {
+    await w.image(url);
+    await w.decoded(url);
+  }
+  assert.equal(w.stores.get(ART).size,18);
+  w.setOffline(true);
+  for(const url of urls) assert.equal((await w.image(url,{},'revisited')).response.type,'opaque');
+  assert.equal(w.network.length,18);
+});
 test('private images, API data, arbitrary hosts, query strings and non-images never enter the cache',async()=>{
   const w=worker();
   for(const url of [origin+'/api/session',origin+'/api/binders/id/wallpaper',origin+'/api/account/export',
@@ -77,13 +89,13 @@ test('cache expiry reloads the exact source; artwork is independent of user sess
 });
 test('entry count and expensive opaque responses are bounded separately',async()=>{
   const w=worker();
-  for(let n=1;n<=201;n++){w.advance(1);await w.image(local(n));await w.decoded(local(n));}
-  assert.equal(w.stores.get(ART).size,200);assert.equal(w.stores.get(ART).has(local(1)),false);
-  for(let n=1;n<=7;n++){w.advance(1);await w.image(external(n));await w.decoded(external(n));}
+  for(let n=1;n<=401;n++){w.advance(1);await w.image(local(n));await w.decoded(local(n));}
+  assert.equal(w.stores.get(ART).size,400);assert.equal(w.stores.get(ART).has(local(1)),false);
+  for(let n=1;n<=19;n++){w.advance(1);await w.image(external(n));await w.decoded(external(n));}
   const metadata=await Promise.all([...w.stores.get(META).values()].map(r=>r.clone().json()));
-  assert.equal(metadata.filter(r=>r.opaque).length,6);assert.ok(metadata.length<=200);
-  assert.ok(metadata.reduce((n,r)=>n+r.bytes,0)<=64*1024*1024);
-  assert.equal(w.stores.get(ART).has(external(1)),false);assert.equal(w.stores.get(ART).has(local(201)),true);
+  assert.equal(metadata.filter(r=>r.opaque).length,18);assert.ok(metadata.length<=400);
+  assert.ok(metadata.reduce((n,r)=>n+r.bytes,0)<=128*1024*1024);
+  assert.equal(w.stores.get(ART).has(external(1)),false);assert.equal(w.stores.get(ART).has(local(401)),true);
 });
 test('storage failures do not break artwork or clear unrelated caches',async()=>{
   const w=worker();await w.storage.open('unrelated');w.setQuota(true);

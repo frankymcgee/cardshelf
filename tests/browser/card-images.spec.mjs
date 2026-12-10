@@ -209,7 +209,7 @@ for (const view of ['layout', 'collection', 'tracking', 'quick tracking']) {
     await page.goto('/binders/' + binderId);
     if (view === 'quick tracking') {
       await page.getByRole('button', { name: 'Quick tracking', exact: true }).click();
-      await page.getByRole('button', { name: card.name + ', ' + printing.label + ', missing', exact: true }).click();
+      await page.getByTestId('collection-quick-binder').locator('.quick-card:not(.empty)').click();
     } else {
       await page.locator('button[data-position="0"]').click();
       if (view === 'collection') await page.getByRole('button', { name: 'View card & ownership' }).click();

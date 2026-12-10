@@ -69,10 +69,10 @@ ownership, private binder backgrounds, marketplace uploads, authenticated API
 responses and exports are never stored by this cache. Only public artwork can
 remain after logout; this does not enable offline editing or a full offline app.
 
-The cache holds at most 200 images with a 64 MiB accounting budget. Readable
+The cache holds at most 400 images with a 128 MiB accounting budget. Readable
 images are limited to 4 MiB each and expire after 30 days. Cross-origin opaque
 images cannot expose their status or size: they are saved only after an actual
-image load succeeds, limited to six entries, charged an estimated 7 MiB per
+image load succeeds, limited to 18 entries, charged an estimated 7 MiB per
 entry for Chromium's quota padding, and expire after seven days. Oldest entries
 are evicted first; expensive opaque entries have their own limit. Browser quota
 rules can cause earlier eviction. Failed loads never create persistent entries.
